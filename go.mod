@@ -77,3 +77,6 @@ require (
 tool golang.org/x/mobile/cmd/gobind
 
 replace git.sr.ht/~jackmordaunt/go-toast/v2 => ./third_party/go-toast
+
+// VPN 客户端详情 + 双向文件传输依赖引擎新接口（未发版），走本地引擎树。
+replace github.com/threatexpert/gonc/v2 => C:/Users/Administrator/Desktop/gonc

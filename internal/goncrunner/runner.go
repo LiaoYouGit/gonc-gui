@@ -54,6 +54,7 @@ type Request struct {
 	BlockDNSLeak            bool
 	EnableIPv6              bool // Legacy input, ignored. IPv6 capture is derived from RouteCIDRs.
 	TunnelOnly              bool
+	VPNTransfer             bool // enable mutual file transfer over the VPN session
 	ExtraArgs               string
 }
 
@@ -116,6 +117,7 @@ type Runner struct {
 	vpnDetails    *vpnDetailsTracker
 	stopVPNRoutes func()
 	protection    *vpnProtection
+	transfer      *vpnTransfer
 }
 
 func New() *Runner {
@@ -167,6 +169,7 @@ func (r *Runner) Start(parent context.Context, req Request, sink Sink, reportSin
 		vpnHelper     *vpnhelper.Client
 		stopVPNRoutes func()
 		protection    *vpnProtection
+		transfer      *vpnTransfer
 		err           error
 	)
 	switch req.Mode {
@@ -181,9 +184,20 @@ func (r *Runner) Start(parent context.Context, req Request, sink Sink, reportSin
 		options.HelloTimeout = 5 * time.Minute
 		session, err = goncembed.StartP2PReceiveWithOptions(req.Password, options, cb)
 	case ModeVPNServer:
-		session, err = goncembed.StartP2PLinkAgent(req.Password, req.UseUDP, req.Upstream, req.DNSForward, vpnExtraArgs(req), cb)
+		transfer = newVpnTransfer(parent, req, sink)
+		announce := ""
+		if req.VPNTransfer {
+			announce = transfer.start()
+		}
+		session, err = goncembed.StartP2PLinkAgentWithOptions(req.Password, req.UseUDP, req.Upstream, req.DNSForward, vpnExtraArgs(req), goncembed.LinkAgentOptions{
+			Hub:           req.VPNTransfer,
+			ShareAnnounce: announce,
+			App:           appIdentity(),
+			Hostname:      localHostname(),
+		}, cb)
 	case ModeVPNClient:
-		vpnStart, err := startVPNClient(parent, req, cb, sink)
+		transfer = newVpnTransfer(parent, req, sink)
+		vpnStart, err := startVPNClient(parent, req, cb, sink, transfer)
 		if err != nil {
 			if vpnStart != nil && vpnStart.helper != nil {
 				r.mu.Lock()
@@ -208,6 +222,7 @@ func (r *Runner) Start(parent context.Context, req Request, sink Sink, reportSin
 	if r.session != nil || r.helper != nil {
 		r.mu.Unlock()
 		session.Stop()
+		transfer.stop()
 		if stopVPNRoutes != nil {
 			stopVPNRoutes()
 		}
@@ -223,6 +238,7 @@ func (r *Runner) Start(parent context.Context, req Request, sink Sink, reportSin
 	r.protection = protection
 	r.stopping = false
 	r.vpnDetails = cb.vpnDetails
+	r.transfer = transfer
 	r.sink = sink
 	r.mu.Unlock()
 	if cb.vpnDetails != nil {
@@ -258,12 +274,13 @@ func (r *Runner) StopWait(timeout time.Duration) (bool, error) {
 	r.stopMu.Lock()
 	defer r.stopMu.Unlock()
 	r.mu.Lock()
-	session, helper, details, stopRoutes := r.session, r.helper, r.vpnDetails, r.stopVPNRoutes
+	session, helper, details, stopRoutes, transfer := r.session, r.helper, r.vpnDetails, r.stopVPNRoutes, r.transfer
 	if session == nil && helper == nil {
 		r.mu.Unlock()
 		return true, ErrNoTask
 	}
 	r.stopping = true
+	r.transfer = nil
 	if r.protection != nil {
 		r.protection.release()
 	}
@@ -272,6 +289,7 @@ func (r *Runner) StopWait(timeout time.Duration) (bool, error) {
 	if details != nil {
 		details.beginStop()
 	}
+	transfer.stop()
 	if session != nil {
 		session.Stop()
 	}
@@ -496,7 +514,7 @@ func vpnExtraArgs(req Request) string {
 	return args
 }
 
-func startVPNClient(parent context.Context, req Request, cb *callback, sink Sink) (*vpnClientStart, error) {
+func startVPNClient(parent context.Context, req Request, cb *callback, sink Sink, transfer *vpnTransfer) (*vpnClientStart, error) {
 	routes, err := vpnconfig.ParseRoutes(req.RouteCIDRs)
 	if err != nil && !req.TunnelOnly {
 		return nil, err
@@ -511,6 +529,11 @@ func startVPNClient(parent context.Context, req Request, cb *callback, sink Sink
 	linkConfig, err := effectiveLinkConfig(req.LinkConfig)
 	if err != nil {
 		return nil, err
+	}
+	// VPN 文件传输：announce 在隧道启动前就绪（share server 先起）。
+	hello := goncembed.TunnelHelloOptions{App: appIdentity(), Hostname: localHostname(), OS: runtime.GOOS}
+	if req.VPNTransfer {
+		hello.Share = transfer.start()
 	}
 	var helper *vpnhelper.Client
 	var protection *vpnProtection
@@ -583,9 +606,9 @@ func startVPNClient(parent context.Context, req Request, cb *callback, sink Sink
 						return nil, err
 					}
 					// An explicit -local is already present in the user's extra arguments.
-					return goncembed.StartP2PTunnelWithNetwork(req.Password, req.UseUDP, linkConfig, args, network, attempt)
+					return goncembed.StartP2PTunnelWithHelloNetwork(req.Password, req.UseUDP, linkConfig, args, network, hello, attempt)
 				}
-				return goncembed.StartP2PTunnel(req.Password, req.UseUDP, linkConfig, args+" -local "+quoteLocalArg(local), attempt)
+				return goncembed.StartP2PTunnelWithHello(req.Password, req.UseUDP, linkConfig, args+" -local "+quoteLocalArg(local), hello, attempt)
 			},
 			disconnected: func() {
 				cb.vpnEventMu.Lock()
@@ -625,7 +648,7 @@ func startVPNClient(parent context.Context, req Request, cb *callback, sink Sink
 				emit(sink, "log", "warn", "Physical uplink interface not detected; the engine's own traffic may be captured by the VPN routes")
 			}
 		}
-		session, err = goncembed.StartP2PTunnel(req.Password, req.UseUDP, linkConfig, extraArgs, cb)
+		session, err = goncembed.StartP2PTunnelWithHello(req.Password, req.UseUDP, linkConfig, extraArgs, hello, cb)
 	}
 	if err != nil {
 		return failedVPNStart(helper, err)

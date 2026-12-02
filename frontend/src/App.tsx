@@ -13,6 +13,7 @@ import {ProfileStrip} from './ProfileStrip';
 import {ProfileDeleteDialog} from './ProfileDeleteDialog';
 import {NearbyDialogs, NearbyPage, nearbyText, useNearbyModel} from './NearbyPage';
 import {ReceiveComparison} from './ReceiveComparison';
+import VpnTransferPanel from './VpnTransferPanel';
 import {acceptReceiveReport, isPeerWaitTimeout} from './receiveConnectionState';
 import {readLastMode, saveLastMode, startupFileMode} from './pagePreference';
 import {createVpnDisconnectCoordinator, vpnDisconnectView, type VpnDisconnectPhase} from './vpnDisconnectState';
@@ -3839,6 +3840,8 @@ function App() {
           )}
         </section>
 
+        {vpnClientRunning && <VpnTransferPanel lang={lang} mode="vpnClient" running={vpnClientRunning} />}
+
         {!vpnClientSessionCompact && (
         <section className="card">
           <div className="card-head">
@@ -3991,6 +3994,7 @@ function App() {
   const vpnServerPage = (
     <>
       {setupCard()}
+      {vpnServerRunning && <VpnTransferPanel lang={lang} mode="vpnServer" running={vpnServerRunning} />}
       <section className="card">
         <div className="card-head"><h2>{t.options}</h2></div>
         <div className="card-body form-stack">

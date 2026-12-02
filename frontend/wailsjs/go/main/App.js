@@ -225,3 +225,27 @@ export function StopTransfer(arg1) {
 export function UpdateSharePaths(arg1) {
   return window['go']['main']['App']['UpdateSharePaths'](arg1);
 }
+
+export function VpnServerClients(arg1) {
+  return window['go']['main']['App']['VpnServerClients'](arg1);
+}
+
+export function VpnServerShareInfo(arg1) {
+  return window['go']['main']['App']['VpnServerShareInfo'](arg1);
+}
+
+export function VpnTransferBrowse(arg1) {
+  return window['go']['main']['App']['VpnTransferBrowse'](arg1);
+}
+
+export function VpnTransferSetSharePaths(arg1, arg2) {
+  return window['go']['main']['App']['VpnTransferSetSharePaths'](arg1, arg2);
+}
+
+export function VpnTransferStopBrowse(arg1) {
+  return window['go']['main']['App']['VpnTransferStopBrowse'](arg1);
+}
+
+export function VpnTransferSummary(arg1) {
+  return window['go']['main']['App']['VpnTransferSummary'](arg1);
+}

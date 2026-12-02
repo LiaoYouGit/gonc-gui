@@ -119,3 +119,28 @@ export function StopHTTPDownload():Promise<void>;
 export function StopTransfer(arg1:string):Promise<void>;
 
 export function UpdateSharePaths(arg1:Array<string>):Promise<void>;
+
+export interface LinkClientInfo {
+    ownerId: string;
+    endpoint: string;
+    networks?: string[];
+    app?: string;
+    hostname?: string;
+    os?: string;
+    share?: string;
+    connectedAt: string;
+    inBytes: number;
+    outBytes: number;
+}
+
+export function VpnServerClients(arg1:string):Promise<Array<LinkClientInfo>>;
+
+export function VpnServerShareInfo(arg1:string):Promise<Record<string, string>>;
+
+export function VpnTransferBrowse(arg1:string):Promise<void>;
+
+export function VpnTransferSetSharePaths(arg1:string,arg2:Array<string>):Promise<void>;
+
+export function VpnTransferStopBrowse(arg1:string):Promise<void>;
+
+export function VpnTransferSummary(arg1:string):Promise<string>;

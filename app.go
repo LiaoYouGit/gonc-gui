@@ -44,6 +44,7 @@ type App struct {
 	vpnServerRunner       *goncrunner.Runner
 	vpnClientRunner       *goncrunner.Runner
 	receiveLocalHTTPURL   string
+	vpnReceiveHTTPURL     string
 	downloadCancel        context.CancelFunc
 	downloadDone          chan struct{}
 	downloadID            int64
@@ -688,6 +689,11 @@ func (a *App) StartTransfer(req TransferRequest) error {
 			a.receiveLocalHTTPURL = event.LocalURL
 			a.mu.Unlock()
 		}
+		if (mode == goncrunner.ModeVPNServer || mode == goncrunner.ModeVPNClient) && event.Type == "vpn_receive_ready" && event.LocalURL != "" {
+			a.mu.Lock()
+			a.vpnReceiveHTTPURL = event.LocalURL
+			a.mu.Unlock()
+		}
 		wailsruntime.EventsEmit(a.ctx, "gonc:event", event)
 	}, func(report goncrunner.P2PStatusReport) {
 		wailsruntime.EventsEmit(a.ctx, "p2p:report", tagClientP2PReport(req.ClientRunID, report))
@@ -716,6 +722,12 @@ func (a *App) stopTransfer(mode goncrunner.Mode, requireRunning bool) error {
 		a.StopHTTPDownload()
 		a.mu.Lock()
 		a.receiveLocalHTTPURL = ""
+		a.mu.Unlock()
+	}
+	if mode == goncrunner.ModeVPNServer || mode == goncrunner.ModeVPNClient {
+		a.StopHTTPDownload()
+		a.mu.Lock()
+		a.vpnReceiveHTTPURL = ""
 		a.mu.Unlock()
 	}
 	stopped, err := runner.StopWait(5 * time.Second)
@@ -766,7 +778,7 @@ func cleanupTransfersThenContent(stopTransfers, cleanupContent func() error) err
 }
 
 func (a *App) RemoteFiles(subPath string) (RemoteListResponse, error) {
-	localURL := a.getLocalHTTPURL()
+	localURL := a.getActiveHTTPURL()
 	if localURL == "" {
 		return RemoteListResponse{}, errors.New("local HTTP endpoint is not ready")
 	}
@@ -807,7 +819,7 @@ func (a *App) StartHTTPDownload(saveDir, subPath string, includePaths []string, 
 	if saveDir == "" {
 		saveDir = defaultSaveDir()
 	}
-	localURL := a.getLocalHTTPURL()
+	localURL := a.getActiveHTTPURL()
 	if localURL == "" {
 		return errors.New("local HTTP endpoint is not ready")
 	}
@@ -821,7 +833,7 @@ func (a *App) StartHTTPDownload(saveDir, subPath string, includePaths []string, 
 		a.mu.Unlock()
 		return errors.New("comparison or deletion is running")
 	}
-	if localURL != a.receiveLocalHTTPURL {
+	if localURL != a.getActiveHTTPURL() {
 		a.mu.Unlock()
 		return errors.New("sender connection changed")
 	}
@@ -887,6 +899,79 @@ func (a *App) getLocalHTTPURL() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.receiveLocalHTTPURL
+}
+
+// getActiveHTTPURL prefers the receive-mode UI URL and falls back to the VPN
+// file-transfer browse URL, so the remote list/download bindings work in both.
+func (a *App) getActiveHTTPURL() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.receiveLocalHTTPURL != "" {
+		return a.receiveLocalHTTPURL
+	}
+	return a.vpnReceiveHTTPURL
+}
+
+// ---- VPN 客户端详情与双向文件传输 ----
+
+// VpnServerClients returns the VPN server's connected-client snapshot.
+func (a *App) VpnServerClients(mode string) ([]goncrunner.LinkClientInfo, error) {
+	runner, err := a.runnerForMode(goncrunner.Mode(mode))
+	if err != nil {
+		return nil, err
+	}
+	return runner.VpnServerClients(), nil
+}
+
+// VpnServerShareInfo returns what the VPN server announced (client side).
+func (a *App) VpnServerShareInfo(mode string) (map[string]string, error) {
+	runner, err := a.runnerForMode(goncrunner.Mode(mode))
+	if err != nil {
+		return nil, err
+	}
+	share, app, hostname := runner.VpnServerShare()
+	return map[string]string{"share": share, "app": app, "hostname": hostname}, nil
+}
+
+// VpnTransferSetSharePaths updates the files this end offers to the peer.
+func (a *App) VpnTransferSetSharePaths(mode string, paths []string) error {
+	runner, err := a.runnerForMode(goncrunner.Mode(mode))
+	if err != nil {
+		return err
+	}
+	return runner.VpnTransferSetPaths(paths)
+}
+
+// VpnTransferSummary describes this end's share list.
+func (a *App) VpnTransferSummary(mode string) string {
+	runner, err := a.runnerForMode(goncrunner.Mode(mode))
+	if err != nil {
+		return ""
+	}
+	return runner.VpnTransferSummary()
+}
+
+// VpnTransferBrowse opens the peer's file list (downloads then reuse the
+// receive bindings against the browse endpoint).
+func (a *App) VpnTransferBrowse(mode string) error {
+	runner, err := a.runnerForMode(goncrunner.Mode(mode))
+	if err != nil {
+		return err
+	}
+	return runner.VpnTransferBrowsePeer()
+}
+
+// VpnTransferStopBrowse closes the peer browse session.
+func (a *App) VpnTransferStopBrowse(mode string) error {
+	runner, err := a.runnerForMode(goncrunner.Mode(mode))
+	if err != nil {
+		return err
+	}
+	runner.VpnTransferStopBrowse()
+	a.mu.Lock()
+	a.vpnReceiveHTTPURL = ""
+	a.mu.Unlock()
+	return nil
 }
 
 func (a *App) clearDownload(downloadID int64, done chan struct{}) {
