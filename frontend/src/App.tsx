@@ -89,6 +89,10 @@ import {
 } from '../wailsjs/go/main/App';
 import {BrowserOpenURL, ClipboardGetText, ClipboardSetText, Environment, EventsOff, EventsOn, OnFileDrop, OnFileDropOff, WindowHide, WindowMinimise, WindowSetAlwaysOnTop, WindowShow, WindowUnminimise} from '../wailsjs/runtime/runtime';
 
+// VPN 文件互传面板暂时屏蔽：连接建立后不再展示（后端共享服务仍随连接
+// 启动，仅隐藏入口）。要恢复该功能，改回 true 即可。
+const VPN_TRANSFER_ENABLED = false;
+
 type Mode = PassphraseMode;
 type InitialPassphrasePhase = 'prompt' | 'waiting' | 'ready';
 type Lang = 'zh' | 'en';
@@ -1191,6 +1195,8 @@ function App() {
   const [vpnConfigurationFailure, setVpnConfigurationFailure] = useState<VPNConfigurationFailure | null>(null);
   const [vpnPathsExpanded, setVpnPathsExpanded] = useState(false);
   const activeVPNRun = useRef(0);
+  // 服务端每个客户端会话的首次连接时刻（毫秒时间戳），状态栏连接时长用。
+  const serverPeerConnectedAt = useRef<Record<string, number>>({});
   const [vpnDisconnectCoordinator] = useState(() => createVpnDisconnectCoordinator(setVpnDisconnectPhase));
   const vpnDisconnectPending = vpnDisconnectPhase === 'pending';
   const [receiveP2PReport, setReceiveP2PReport] = useState<P2PReport | null>(null);
@@ -1722,6 +1728,7 @@ function App() {
           if (event.mode === 'receive') {
             setReceiveP2PReport((current) => current ? {...current, status: event.message.includes('stopped') ? 'stopped' : 'finished'} : null);
           } else if (event.mode === 'vpnServer') {
+            serverPeerConnectedAt.current = {};
             setVpnServerP2PReports((current) => {
               const next: Record<string, P2PReport> = {};
               for (const [key, value] of Object.entries(current)) {
@@ -1750,7 +1757,12 @@ function App() {
         setReceiveQrHasConnected((current) => latchSuccessfulConnection(current, report.status));
         setReceiveP2PReport((current) => acceptReceiveReport(current, report));
       } else if (report.side === 'vpnServer') {
-        setVpnServerP2PReports((current) => ({...current, [p2pSessionKey(report)]: report}));
+        const sessionKey = p2pSessionKey(report);
+        if (report.status === 'connected' && serverPeerConnectedAt.current[sessionKey] === undefined) {
+          // 首次收到该会话的 connected 报告：锚定连接时刻（引擎报的是秒级 unix 时间）。
+          serverPeerConnectedAt.current[sessionKey] = report.timestamp > 0 ? report.timestamp * 1000 : Date.now();
+        }
+        setVpnServerP2PReports((current) => ({...current, [sessionKey]: report}));
       } else if (report.side === 'vpnClient') {
         if (!fileTransferReportBelongsToRun(report.clientRunId ?? 0, activeVPNRun.current)) return;
         setVpnClientHasConnected((current) => latchSuccessfulConnection(current, report.status));
@@ -3878,7 +3890,7 @@ function App() {
           )}
         </section>
 
-        {vpnClientRunning && <VpnTransferPanel lang={lang} mode="vpnClient" running={vpnClientRunning} />}
+        {vpnClientRunning && VPN_TRANSFER_ENABLED && <VpnTransferPanel lang={lang} mode="vpnClient" running={vpnClientRunning} />}
 
         {!vpnClientSessionCompact && (
         <section className="card">
@@ -4033,7 +4045,7 @@ function App() {
   const vpnServerPage = (
     <>
       {setupCard()}
-      {vpnServerRunning && <VpnTransferPanel lang={lang} mode="vpnServer" running={vpnServerRunning} />}
+      {vpnServerRunning && VPN_TRANSFER_ENABLED && <VpnTransferPanel lang={lang} mode="vpnServer" running={vpnServerRunning} />}
       <section className="card">
         <div className="card-head"><h2>{t.options}</h2></div>
         <div className="card-body form-stack">
@@ -4211,10 +4223,15 @@ function App() {
               ]}
               peers={activeConnections.map((report) => {
                 const route = routeLabel(report.mode || '', t);
+                const peerKey = p2pSessionKey(report);
+                const connectedAt = serverPeerConnectedAt.current[peerKey];
+                const durationText = connectedAt
+                  ? formatVPNDuration(Math.max(0, Math.floor((nowTick - connectedAt) / 1000)), lang)
+                  : '';
                 return {
-                  id: p2pSessionKey(report),
+                  id: peerKey,
                   address: report.peer || '-',
-                  description: [report.network, route !== '-' ? route : ''].filter(Boolean).join(' · '),
+                  description: [report.network, route !== '-' ? route : '', durationText].filter(Boolean).join(' · '),
                 };
               })}
             />
