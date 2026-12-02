@@ -3,6 +3,7 @@ package goncrunner
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -36,6 +37,10 @@ func TestVpnTransferE2E(t *testing.T) {
 	downloadDir := t.TempDir()
 	writeTestFile(t, filepath.Join(serverDir, "hello-server.txt"), "from server "+password)
 	writeTestFile(t, filepath.Join(clientDir, "hello-client.txt"), "from client "+password)
+	// 多文件 + 较大文件：并发下载走 hub/relay 的多条拼接连接。
+	writeTestFile(t, filepath.Join(serverDir, "second.txt"), "second from server")
+	writeTestFile(t, filepath.Join(clientDir, "second.txt"), "second from client")
+	writeTestFile(t, filepath.Join(clientDir, "blob.bin"), strings.Repeat("x", 1<<20))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -178,12 +183,12 @@ func browseAndDownload(t *testing.T, ctx context.Context, label string, runner *
 		t.Fatalf("%s list missing %s: %+v", label, wantFile, files)
 	}
 
+	// 全量下载（不带过滤）：并发多条连接，覆盖 hub/relay 并行场景。
 	d, err := httpdownload.New(httpdownload.Config{
 		ServerURL:   localURL,
 		SubPath:     "/",
 		SaveDir:     downloadDir,
-		IncludePaths: []string{wantFile},
-		Concurrency: 2,
+		Concurrency: 4,
 	})
 	if err != nil {
 		t.Fatalf("%s downloader: %v", label, err)
@@ -199,6 +204,15 @@ func browseAndDownload(t *testing.T, ctx context.Context, label string, runner *
 	}
 	if strings.TrimSpace(string(got)) != wantContent {
 		t.Fatalf("%s downloaded content mismatch: %q", label, got)
+	}
+	blob, err := os.ReadFile(filepath.Join(downloadDir, "blob.bin"))
+	if label == "server->client" {
+		if err != nil {
+			t.Fatalf("%s read blob.bin: %v", label, err)
+		}
+		if len(blob) != 1<<20 {
+			t.Fatalf("%s blob.bin size mismatch: %d", label, len(blob))
+		}
 	}
 	t.Logf("%s: downloaded %s OK (%d bytes)", label, wantFile, len(got))
 }
@@ -231,5 +245,166 @@ func writeTestFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// TestVpnTransferE2EProc runs the two ends as REAL separate processes, so the
+// engine's instance-nonce guard is exercised exactly as in production: the
+// same machine runs a linkagent server and a client, each with its own nonce.
+// No GONC_ALLOW_LOCAL_LINKAGENT override is set for the children.
+func TestVpnTransferE2EProc(t *testing.T) {
+	if os.Getenv("GONC_VPN_E2E") != "1" {
+		t.Skip("GONC_VPN_E2E not set; skipping live p2p test")
+	}
+	role := os.Getenv("GONC_E2E_CHILD_ROLE")
+	if role == "" {
+		runE2EChildren(t)
+		return
+	}
+	runE2EChildRole(t, role)
+}
+
+func runE2EChildren(t *testing.T) {
+	password := "gonc-e2ep-" + time.Now().Format("150405")
+	serverDir, clientDir, downloadDir := t.TempDir(), t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(serverDir, "hello-server.txt"), "from server "+password)
+	writeTestFile(t, filepath.Join(clientDir, "hello-client.txt"), "from client "+password)
+	writeTestFile(t, filepath.Join(clientDir, "blob.bin"), strings.Repeat("y", 1<<20))
+
+	base := os.Environ()
+	strip := func(env []string, key string) []string {
+		out := env[:0]
+		for _, kv := range env {
+			if !strings.HasPrefix(kv, key+"=") {
+				out = append(out, kv)
+			}
+		}
+		return out
+	}
+	childEnv := func(r string) []string {
+		env := strip(base, "GONC_ALLOW_LOCAL_LINKAGENT")
+		return append(env,
+			"GONC_E2E_CHILD_ROLE="+r,
+			"GONC_E2E_PW="+password,
+			"GONC_E2E_SERVER_DIR="+serverDir,
+			"GONC_E2E_CLIENT_DIR="+clientDir,
+			"GONC_E2E_DOWNLOAD_DIR="+downloadDir,
+		)
+	}
+	args := []string{"-test.run=TestVpnTransferE2EProc$", "-test.v", "-test.timeout=300s"}
+
+	start := func(r string) *exec.Cmd {
+		cmd := exec.Command(os.Args[0], args...)
+		cmd.Env = childEnv(r)
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatalf("stdout pipe: %v", err)
+		}
+		cmd.Stderr = cmd.Stdout // 会重复，仅用于调试；下面手动读 stdout
+		_ = out
+		return cmd
+	}
+
+	serverCmd := start("server")
+	serverLog := &strings.Builder{}
+	serverCmd.Stdout = serverLog
+	if err := serverCmd.Start(); err != nil {
+		t.Fatalf("start server child: %v", err)
+	}
+	defer func() {
+		if serverCmd.Process != nil {
+			_ = serverCmd.Process.Kill()
+		}
+	}()
+	time.Sleep(3 * time.Second)
+
+	clientCmd := start("client")
+	clientLog := &strings.Builder{}
+	clientCmd.Stdout = clientLog
+	if err := clientCmd.Start(); err != nil {
+		t.Fatalf("start client child: %v", err)
+	}
+
+	clientErr := make(chan error, 1)
+	go func() { clientErr <- clientCmd.Wait() }()
+
+	select {
+	case err := <-clientErr:
+		if err != nil {
+			t.Fatalf("client child failed: %v\n--- client log ---\n%s\n--- server log ---\n%s", err, clientLog.String(), serverLog.String())
+		}
+	case <-time.After(280 * time.Second):
+		t.Fatalf("client child timed out\n--- client log ---\n%s\n--- server log ---\n%s", clientLog.String(), serverLog.String())
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- serverCmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("server child failed: %v\n--- server log ---\n%s", err, serverLog.String())
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatalf("server child did not exit\n--- server log ---\n%s", serverLog.String())
+	}
+	t.Logf("two-process e2e OK")
+}
+
+func runE2EChildRole(t *testing.T, role string) {
+	password := os.Getenv("GONC_E2E_PW")
+	serverDir := os.Getenv("GONC_E2E_SERVER_DIR")
+	clientDir := os.Getenv("GONC_E2E_CLIENT_DIR")
+	downloadDir := os.Getenv("GONC_E2E_DOWNLOAD_DIR")
+	if password == "" || serverDir == "" || clientDir == "" || downloadDir == "" {
+		t.Fatalf("child env incomplete")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	events := make(chan Event, 256)
+	report := func(P2PStatusReport) {}
+
+	switch role {
+	case "server":
+		server := New()
+		if err := server.Start(ctx, Request{
+			Mode:        ModeVPNServer,
+			Password:    password,
+			UseUDP:      true,
+			VPNTransfer: true,
+			SharePaths:  []string{serverDir},
+		}, chanSink(events, t, "server"), report); err != nil {
+			t.Fatalf("server start: %v", err)
+		}
+		defer server.StopWait(10 * time.Second)
+		waitFor(t, 150*time.Second, "client visible in registry with share", func() bool {
+			for _, c := range server.VpnServerClients() {
+				if c.App != "" && c.Share != "" && c.Hostname != "" {
+					return true
+				}
+			}
+			return false
+		})
+		time.Sleep(40 * time.Second) // 给客户端浏览/下载留时间
+	case "client":
+		client := New()
+		if err := client.Start(ctx, Request{
+			Mode:        ModeVPNClient,
+			Password:    password,
+			UseUDP:      true,
+			TunnelOnly:  true,
+			VPNTransfer: true,
+			SharePaths:  []string{clientDir},
+		}, chanSink(events, t, "client"), report); err != nil {
+			t.Fatalf("client start: %v", err)
+		}
+		defer client.StopWait(10 * time.Second)
+		waitFor(t, 150*time.Second, "server share announced in ACK", func() bool {
+			share, _, _ := client.VpnServerShare()
+			return share != ""
+		})
+		browseAndDownload(t, ctx, "client->server", client, events, downloadDir, "hello-server.txt", "from server "+password)
+	default:
+		t.Fatalf("unknown role %q", role)
 	}
 }
