@@ -57,12 +57,14 @@ import {
   CreateTextShare,
   FitStartupWindow,
   GeneratePassword,
+  GetCloseBehavior,
   IsAdministrator,
   ImportClipboard,
   LoadVPNProfiles,
   NearbyLogs,
   NearbySetDiscovering,
   OpenSaveDir,
+  QuitApp,
   RemoteFiles,
   ReleaseGeneratedSharePaths,
   RevealReceivedFile,
@@ -70,6 +72,7 @@ import {
   SaveVPNProfiles,
   SelectFiles,
   SelectFolder,
+  SetCloseBehavior,
   SetUILanguage,
   SetupNotifications,
   ShowNotification,
@@ -82,7 +85,7 @@ import {
   SetTaskbarProgress,
   UpdateSharePaths
 } from '../wailsjs/go/main/App';
-import {BrowserOpenURL, ClipboardGetText, ClipboardSetText, Environment, EventsOff, EventsOn, OnFileDrop, OnFileDropOff, WindowMinimise, WindowSetAlwaysOnTop, WindowShow, WindowUnminimise} from '../wailsjs/runtime/runtime';
+import {BrowserOpenURL, ClipboardGetText, ClipboardSetText, Environment, EventsOff, EventsOn, OnFileDrop, OnFileDropOff, WindowHide, WindowMinimise, WindowSetAlwaysOnTop, WindowShow, WindowUnminimise} from '../wailsjs/runtime/runtime';
 
 type Mode = PassphraseMode;
 type InitialPassphrasePhase = 'prompt' | 'waiting' | 'ready';
@@ -355,6 +358,15 @@ const text = {
     vpnProfileDelete: '删除',
     vpnProfileDeleteTitle: '删除 VPN 配置',
     cancel: '取消',
+    closeAskTitle: '关闭 Gonc Transfer',
+    closeAskText: '以后点击关闭按钮时，希望执行什么操作？',
+    closeAskQuit: '退出应用',
+    closeAskQuitNote: '关闭窗口并停止全部会话',
+    closeAskMinimize: '最小化到任务栏',
+    closeAskMinimizeNote: '程序驻留通知区域，传输继续运行，可从托盘图标退出',
+    closeAskCancel: '取消',
+    closeBehaviorLabel: '关闭按钮行为',
+    closeBehaviorAsk: '每次询问',
     vpnProfileDeleteConfirm: '确定删除 VPN 配置“{name}”吗？此操作不可撤销。',
     vpnProfileImport: '截图导入',
     vpnProfileExport: '导出二维码',
@@ -684,6 +696,15 @@ const text = {
     vpnProfileDelete: 'Delete',
     vpnProfileDeleteTitle: 'Delete VPN profile',
     cancel: 'Cancel',
+    closeAskTitle: 'Close Gonc Transfer',
+    closeAskText: 'What should clicking the close button do from now on?',
+    closeAskQuit: 'Quit the app',
+    closeAskQuitNote: 'Closes the window and stops every session',
+    closeAskMinimize: 'Minimize to the taskbar',
+    closeAskMinimizeNote: 'Stays in the notification area; transfers keep running. Quit from the tray icon.',
+    closeAskCancel: 'Cancel',
+    closeBehaviorLabel: 'Close button behavior',
+    closeBehaviorAsk: 'Ask every time',
     vpnProfileDeleteConfirm: 'Delete VPN profile "{name}"? This cannot be undone.',
     vpnProfileImport: 'Screenshot Import',
     vpnProfileExport: 'Export QR',
@@ -1181,6 +1202,8 @@ function App() {
   const [scanRect, setScanRect] = useState<{x: number; y: number; w: number; h: number} | null>(null);
   const [isAdministrator, setIsAdministrator] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [closeAskOpen, setCloseAskOpen] = useState(false);
+  const [closeBehavior, setCloseBehavior] = useState<'quit' | 'minimize' | 'ask' | ''>('');
   const [logOpen, setLogOpen] = useState(false);
   const [logFocusTarget, setLogFocusTarget] = useState<LogEvent | null>(null);
   const [securityInfoOpen, setSecurityInfoOpen] = useState(false);
@@ -1755,6 +1778,24 @@ function App() {
     return () => EventsOff('nearby:log');
   }, []);
 
+  // Load the stored close-button behavior for the About-dialog selector.
+  useEffect(() => {
+    GetCloseBehavior()
+      .then((value) => {
+        if (typeof value === 'string' && (value === 'quit' || value === 'minimize' || value === 'ask')) {
+          setCloseBehavior(value);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  // First click on the window close button: the Go side aborts the close and
+  // asks the frontend to let the user pick what future clicks should do.
+  useEffect(() => {
+    EventsOn('app:ask-close-behavior', () => setCloseAskOpen(true));
+    return () => EventsOff('app:ask-close-behavior');
+  }, []);
+
   async function refreshStatus() {
     try {
       const next = await Status();
@@ -2046,6 +2087,34 @@ function App() {
     const value = await GeneratePassword();
     setVpnProfileField('passphrase', value);
     revealPasswordTemporarily('vpnClient');
+  }
+
+  async function chooseCloseBehavior(behavior: 'quit' | 'minimize') {
+    setCloseAskOpen(false);
+    setCloseBehavior(behavior);
+    try {
+      await SetCloseBehavior(behavior);
+    } catch {
+      // Apply the choice even if persisting it failed; it still holds for
+      // this session.
+    }
+    if (behavior === 'quit') {
+      QuitApp();
+    } else {
+      WindowHide();
+    }
+  }
+
+  // Change the stored close-button behavior from the About dialog; revert
+  // the selector when persisting fails.
+  async function handleCloseBehaviorChange(next: 'quit' | 'minimize' | 'ask') {
+    const previous = closeBehavior;
+    setCloseBehavior(next);
+    try {
+      await SetCloseBehavior(next);
+    } catch {
+      setCloseBehavior(previous);
+    }
   }
 
   async function copyText(text: string, failureMessage: string): Promise<boolean> {
@@ -4188,6 +4257,30 @@ function App() {
           </section>
         </div>
       )}
+      {closeAskOpen && (
+        <div className="qr-backdrop" role="presentation">
+          <section
+            className="qr-dialog close-ask-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.closeAskTitle}
+          >
+            <h2>{t.closeAskTitle}</h2>
+            <p className="close-ask-text">{t.closeAskText}</p>
+            <div className="close-ask-actions">
+              <button type="button" className="primary" onClick={() => chooseCloseBehavior('quit')}>
+                <span>{t.closeAskQuit}</span>
+                <small>{t.closeAskQuitNote}</small>
+              </button>
+              <button type="button" className="secondary" onClick={() => chooseCloseBehavior('minimize')}>
+                <span>{t.closeAskMinimize}</span>
+                <small>{t.closeAskMinimizeNote}</small>
+              </button>
+            </div>
+            <button type="button" className="ghost" onClick={() => setCloseAskOpen(false)}>{t.closeAskCancel}</button>
+          </section>
+        </div>
+      )}
       {aboutOpen && (
         <div className="qr-backdrop" role="presentation" onClick={closeAbout}>
           <section ref={aboutDialogRef} className="about-dialog" role="dialog" aria-modal="true" aria-label={t.aboutTitle} tabIndex={-1} onKeyDown={handleAboutKeyDown} onClick={(event) => event.stopPropagation()}>
@@ -4205,6 +4298,18 @@ function App() {
                   {updateState.code === 'platform' ? t.updatePlatformError : updateState.code === 'manifest' ? t.updateManifestError : t.updateNetworkError}
                 </p>
               )}
+            </div>
+            <div className="about-close-behavior">
+              <label htmlFor="about-close-behavior-select">{t.closeBehaviorLabel}</label>
+              <select
+                id="about-close-behavior-select"
+                value={closeBehavior === 'quit' || closeBehavior === 'minimize' ? closeBehavior : 'ask'}
+                onChange={(event) => handleCloseBehaviorChange(event.target.value as 'quit' | 'minimize' | 'ask')}
+              >
+                <option value="ask">{t.closeBehaviorAsk}</option>
+                <option value="minimize">{t.closeAskMinimize}</option>
+                <option value="quit">{t.closeAskQuit}</option>
+              </select>
             </div>
             <div className="about-actions">
               <button className="secondary" disabled={updateState.kind === 'checking'} onClick={checkForUpdates}>

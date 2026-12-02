@@ -45,6 +45,23 @@ func HasIPv6(routes []string) bool {
 	return false
 }
 
+// CapturesDefaultRoute reports whether the route list takes over all traffic
+// (full tunnel). /0 routes capture the native default directly, and /1 halves
+// (0.0.0.0/1, 128.0.0.0/1, ::/1, 8000::/1) outrank it too — either half alone
+// already swallows ordinary internet destinations.
+func CapturesDefaultRoute(routes []string) bool {
+	for _, value := range routes {
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			continue
+		}
+		if prefix.Bits() <= 1 {
+			return true
+		}
+	}
+	return false
+}
+
 // More-specific routes take precedence over the native default without replacing
 // it. In particular, macOS must never add/delete the user's native ::/0 route.
 func DesktopRoutes(routes []string) []string {

@@ -149,7 +149,10 @@ func (s *Session) configure(trace func(string)) error {
 	}
 	traceVPNStep(trace, "configure DNS", step)
 	step = time.Now()
-	traceVPNMessage(trace, "System VPN step: configure bypass routes skipped on Windows")
+	if err := s.configureBypassRoutes(trace); err != nil {
+		return fmt.Errorf("configure bypass routes: %w", err)
+	}
+	traceVPNStep(trace, "configure bypass routes", step)
 	step = time.Now()
 	if err := s.configureRoutes(trace); err != nil {
 		return err

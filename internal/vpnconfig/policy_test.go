@@ -52,3 +52,28 @@ func TestDNSFilteringAndRecovery(t *testing.T) {
 		t.Fatal("invalid DNS accepted")
 	}
 }
+
+func TestCapturesDefaultRoute(t *testing.T) {
+	for _, routes := range [][]string{
+		{"0.0.0.0/1", "128.0.0.0/1", "::/0"}, // default full tunnel set
+		{"128.0.0.0/1"},                      // a single /1 half already swallows internet traffic
+		{"8000::/1"},
+		{"0.0.0.0/0"},
+		{"::/0"},
+		{"10.0.0.0/8", "0.0.0.0/1"},
+	} {
+		if !CapturesDefaultRoute(routes) {
+			t.Fatalf("CapturesDefaultRoute(%v) = false, want true", routes)
+		}
+	}
+	for _, routes := range [][]string{
+		{"192.168.10.0/24"},
+		{"10.0.0.0/8", "2001:db8::/32"},
+		{},
+		{"not-a-prefix"}, // invalid entries are ignored, not fatal
+	} {
+		if CapturesDefaultRoute(routes) {
+			t.Fatalf("CapturesDefaultRoute(%v) = true, want false", routes)
+		}
+	}
+}

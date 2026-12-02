@@ -14,3 +14,4 @@ bundled/gonc/**/gonc.exe
 android/keystore.properties
 android/*.jks
 android/*.keystore
+bin/

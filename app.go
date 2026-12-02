@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -36,6 +37,8 @@ type App struct {
 
 	mu                    sync.Mutex
 	uiLanguage            string
+	quitting              bool
+	closeBehavior         string
 	sendRunner            *goncrunner.Runner
 	receiveRunner         *goncrunner.Runner
 	vpnServerRunner       *goncrunner.Runner
@@ -55,6 +58,7 @@ type App struct {
 	clipboardGetText      func(context.Context) (string, error)
 	createShareText       func(string, string) (string, error)
 	nearby                *nearbyapp.Manager
+	autostartVPN          bool // dev aid: -autostart-vpn starts the selected VPN profile on launch
 }
 
 type TransferRequest struct {
@@ -147,16 +151,102 @@ func NewApp(startupSharePaths []string) *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	startRunLog()
+	a.closeBehavior = loadCloseBehavior()
 	a.startNearby()
+	startTray(trayHooks{
+		tooltip: func() string { return "Gonc Transfer" },
+		menuLabels: func() (open, quit string) {
+			if a.currentUILanguage() == "zh" {
+				return "打开主窗口", "退出"
+			}
+			return "Open Gonc Transfer", "Quit"
+		},
+		onShow: func() {
+			if a.ctx == nil {
+				return
+			}
+			wailsruntime.WindowUnminimise(a.ctx)
+			wailsruntime.WindowShow(a.ctx)
+		},
+		onQuit: a.requestQuit,
+	})
+	if a.autostartVPN {
+		go a.autostartVPNClient()
+	}
+}
+
+// autostartVPNClient is a development aid (-autostart-vpn): start the
+// selected VPN client profile right after launch so tunnel sessions can be
+// exercised and diagnosed without clicking through the UI.
+func (a *App) autostartVPNClient() {
+	time.Sleep(1500 * time.Millisecond)
+	store, err := vpnprofile.Load()
+	if err != nil {
+		appRunLog.logf("autostart vpn: load profiles failed: %v", err)
+		return
+	}
+	if len(store.Profiles) == 0 {
+		appRunLog.logf("autostart vpn: no saved profiles")
+		return
+	}
+	selected := store.Selected
+	if selected < 0 || selected >= len(store.Profiles) {
+		selected = 0
+	}
+	p := store.Profiles[selected]
+	appRunLog.logf("autostart vpn: profile %q useUDP=%v tunnelOnly=%v dp=%v mtu=%d metric=%d dns=%q routes=%q extra=%q",
+		p.Name, p.UseUDP, p.TunnelOnly, p.DisconnectProtection, p.MTU, p.RouteMetric, p.DNSServers, p.RouteCIDRs, p.ExtraArgs)
+	err = a.StartTransfer(TransferRequest{
+		Mode:                 string(goncrunner.ModeVPNClient),
+		Password:             p.Passphrase,
+		UseUDP:               p.UseUDP,
+		P2PWithLAN:           p.P2PWithLAN,
+		DNSServers:           p.DNSServers,
+		RouteCIDRs:           p.RouteCIDRs,
+		LinkConfig:           p.LinkConfig,
+		MTU:                  p.MTU,
+		RouteMetric:          p.RouteMetric,
+		BlockDNSLeak:         p.BlockDNSLeak,
+		DisconnectProtection: p.DisconnectProtection,
+		ReconnectDNS:         p.ReconnectDNS,
+		EnableIPv6:           p.RouteIPv6,
+		TunnelOnly:           p.TunnelOnly,
+		ExtraArgs:            p.ExtraArgs,
+	})
+	if err != nil {
+		appRunLog.logf("autostart vpn failed: %v", err)
+	} else {
+		appRunLog.logf("autostart vpn: started")
+	}
+}
+
+// requestQuit performs the real exit behind the tray menu: mark quitting so
+// beforeClose lets the close through, stop transfers without dialogs, and let
+// Wails unwind into shutdown() for the rest of the cleanup.
+func (a *App) requestQuit() {
+	a.mu.Lock()
+	a.quitting = true
+	a.mu.Unlock()
+	if a.ctx == nil {
+		os.Exit(0)
+	}
+	go func() {
+		_ = a.stopAllTransfers(false) // best effort; shutdown() cleans up again
+		wailsruntime.Quit(a.ctx)
+	}()
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	appRunLog.logf("app shutdown")
+	stopTray()
 	if a.nearby != nil {
 		a.nearby.Close()
 	}
 	if err := a.cleanup(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "Application cleanup failed:", err)
 	}
+	stopRunLog()
 }
 
 func (a *App) SetUILanguage(language string) {
@@ -176,11 +266,123 @@ func (a *App) currentUILanguage() string {
 
 type closeDialogFunc func(context.Context, wailsruntime.MessageDialogOptions) (string, error)
 
+// Close-behavior persistence. The first click on the window close button
+// asks the user what future clicks should do; the answer is stored here so
+// it survives restarts. "minimize" hides to the notification area, "quit"
+// exits the application, "ask" shows the prompt again.
+type closeBehaviorStore struct {
+	Behavior string `json:"behavior"`
+}
+
+func appConfigDir() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "Gonc", "gonc-gui"), nil
+}
+
+func loadCloseBehavior() string {
+	dir, err := appConfigDir()
+	if err != nil {
+		return "ask"
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "close-behavior.json"))
+	if err != nil {
+		return "ask"
+	}
+	var store closeBehaviorStore
+	if err := json.Unmarshal(data, &store); err != nil {
+		return "ask"
+	}
+	switch store.Behavior {
+	case "minimize", "quit", "ask":
+		return store.Behavior
+	}
+	return "ask"
+}
+
+func saveCloseBehavior(behavior string) error {
+	dir, err := appConfigDir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(closeBehaviorStore{Behavior: behavior})
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "close-behavior.json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// SetCloseBehavior records what the window close button should do from now
+// on. Called by the frontend after the user answers the one-time prompt.
+func (a *App) SetCloseBehavior(behavior string) error {
+	switch behavior {
+	case "minimize", "quit", "ask":
+	default:
+		return fmt.Errorf("unknown close behavior %q", behavior)
+	}
+	a.mu.Lock()
+	a.closeBehavior = behavior
+	a.mu.Unlock()
+	return saveCloseBehavior(behavior)
+}
+
+// GetCloseBehavior returns the stored close button behavior ("minimize",
+// "quit" or "ask") so the About dialog can show and change it later; an
+// empty value means the user has not decided yet (same as "ask").
+func (a *App) GetCloseBehavior() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closeBehavior
+}
+
+// QuitApp exits the whole application. Used by the close-behavior prompt
+// when the user picks "quit" and by nothing else; the tray menu calls
+// requestQuit directly.
+func (a *App) QuitApp() {
+	a.requestQuit()
+}
+
+// beforeClose decides what a close request means. Closing the window (X
+// button, taskbar close, programmatic close) follows the stored close
+// behavior: minimize to the notification area, exit, or — until the user
+// has chosen — emit "app:ask-close-behavior" once and keep the window open
+// so the frontend can ask. Only requestQuit() (tray menu, stored "quit"
+// behavior, quitting == true) lets the real close through.
 func (a *App) beforeClose(ctx context.Context) bool {
-	if preventCloseForStatus(ctx, a.Status(), a.currentUILanguage(), wailsruntime.MessageDialog) {
+	a.mu.Lock()
+	quitting := a.quitting
+	behavior := a.closeBehavior
+	a.mu.Unlock()
+	if quitting {
+		return false
+	}
+	switch behavior {
+	case "quit":
+		a.requestQuit()
+		return true
+	case "minimize":
+		wailsruntime.WindowHide(ctx)
+		return true
+	default:
+		// No choice recorded yet: abort this close and let the frontend
+		// prompt. If the frontend never came up, fall back to hiding.
+		if a.ctx != nil {
+			wailsruntime.EventsEmit(a.ctx, "app:ask-close-behavior")
+			return true
+		}
+		wailsruntime.WindowHide(ctx)
 		return true
 	}
-	return cleanupBeforeClose(ctx, a.currentUILanguage(), func() error { return a.stopAllTransfers(false) }, wailsruntime.MessageDialog)
 }
 
 func cleanupBeforeClose(ctx context.Context, language string, cleanup func() error, show closeDialogFunc) bool {
@@ -410,6 +612,9 @@ func (a *App) Status() AppStatus {
 }
 
 func (a *App) StartTransfer(req TransferRequest) error {
+	appRunLog.logf("StartTransfer mode=%s tunnelOnly=%v dp=%v udp=%v mtu=%d metric=%d blockDNSLeak=%v ipv6=%v dns=%q routes=%q link=%q extra=%q passLen=%d",
+		req.Mode, req.TunnelOnly, req.DisconnectProtection, req.UseUDP, req.MTU, req.RouteMetric, req.BlockDNSLeak, req.EnableIPv6,
+		req.DNSServers, req.RouteCIDRs, req.LinkConfig, req.ExtraArgs, len(req.Password))
 	if a.ctx == nil {
 		return errors.New("application is not ready")
 	}
@@ -477,6 +682,7 @@ func (a *App) StartTransfer(req TransferRequest) error {
 	}, func(event goncrunner.Event) {
 		event.Mode = string(mode)
 		event.ClientRunID = req.ClientRunID
+		appRunLog.logEvent(string(mode), event)
 		if mode == goncrunner.ModeReceive && event.Type == "local_http" && event.LocalURL != "" {
 			a.mu.Lock()
 			a.receiveLocalHTTPURL = event.LocalURL
@@ -490,6 +696,7 @@ func (a *App) StartTransfer(req TransferRequest) error {
 }
 
 func (a *App) StopTransfer(mode string) error {
+	appRunLog.logf("StopTransfer mode=%s", mode)
 	return a.stopTransfer(goncrunner.Mode(mode), true)
 }
 

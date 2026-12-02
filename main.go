@@ -27,6 +27,7 @@ func main() {
 	}
 	// Create an instance of the app structure
 	app := NewApp(collectStartupSharePaths(os.Args[1:]))
+	app.autostartVPN = hasAutostartFlag(os.Args[1:])
 
 	// Create application with options
 	err := wails.Run(&options.App{
@@ -84,6 +85,17 @@ func webviewUserDataPath() string {
 func webviewUserDataPathFor(configDir, exe string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(exe))))
 	return filepath.Join(configDir, "Gonc", "gonc-gui", "webview", hex.EncodeToString(sum[:6]))
+}
+
+// hasAutostartFlag reports whether the dev-only -autostart-vpn flag was
+// passed; it makes the app start the selected VPN client profile on launch.
+func hasAutostartFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "-autostart-vpn" || arg == "--autostart-vpn" {
+			return true
+		}
+	}
+	return false
 }
 
 func collectStartupSharePaths(args []string) []string {

@@ -26,6 +26,8 @@ export function FitStartupWindow(arg1:number,arg2:number):Promise<void>;
 
 export function GeneratePassword():Promise<string>;
 
+export function GetCloseBehavior():Promise<string>;
+
 export function ImportClipboard():Promise<sharecontent.ClipboardResult>;
 
 export function IsAdministrator():Promise<boolean>;
@@ -70,6 +72,8 @@ export function NearbyTransfers():Promise<Array<nearbyapp.TransferInfo>>;
 
 export function OpenSaveDir(arg1:string):Promise<string>;
 
+export function QuitApp():Promise<void>;
+
 export function ReceiveReceivedComparison(arg1:string):Promise<void>;
 
 export function ReceivedComparisonPage(arg1:string,arg2:string,arg3:number):Promise<receivecompare.Snapshot>;
@@ -89,6 +93,8 @@ export function SelectFiles():Promise<Array<string>>;
 export function SelectFolder(arg1:string):Promise<string>;
 
 export function SelectReceivedComparison(arg1:string,arg2:string,arg3:Array<number>,arg4:boolean,arg5:boolean):Promise<void>;
+
+export function SetCloseBehavior(arg1:string):Promise<void>;
 
 export function SetTaskbarProgress(arg1:number,arg2:number):Promise<void>;
 

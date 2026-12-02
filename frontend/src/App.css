@@ -2753,6 +2753,55 @@ html.profile-dragging * {
   font-weight: 600;
 }
 
+/* One-time prompt after the first click on the window close button: the
+   user picks what future clicks should do. */
+.close-ask-dialog {
+  width: min(460px, 100%);
+  overflow-x: hidden;
+  text-align: center;
+}
+
+.close-ask-text {
+  margin: 0;
+  color: var(--text-secondary, inherit);
+}
+
+.close-ask-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.close-ask-actions button {
+  display: grid;
+  gap: 2px;
+  padding: 10px 16px;
+}
+
+.close-ask-actions button small {
+  font-weight: 400;
+  font-size: 0.78rem;
+  opacity: 0.75;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.about-close-behavior {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  font-size: 13px;
+}
+
+.about-close-behavior label {
+  color: var(--ink, inherit);
+}
+
+.about-close-behavior select {
+  min-width: 150px;
+}
+
 .qr-dialog {
   gap: 14px;
   width: min(340px, 100%);

@@ -38,6 +38,10 @@ export function GeneratePassword() {
   return window['go']['main']['App']['GeneratePassword']();
 }
 
+export function GetCloseBehavior() {
+  return window['go']['main']['App']['GetCloseBehavior']();
+}
+
 export function ImportClipboard() {
   return window['go']['main']['App']['ImportClipboard']();
 }
@@ -126,6 +130,10 @@ export function OpenSaveDir(arg1) {
   return window['go']['main']['App']['OpenSaveDir'](arg1);
 }
 
+export function QuitApp() {
+  return window['go']['main']['App']['QuitApp']();
+}
+
 export function ReceiveReceivedComparison(arg1) {
   return window['go']['main']['App']['ReceiveReceivedComparison'](arg1);
 }
@@ -164,6 +172,10 @@ export function SelectFolder(arg1) {
 
 export function SelectReceivedComparison(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['SelectReceivedComparison'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SetCloseBehavior(arg1) {
+  return window['go']['main']['App']['SetCloseBehavior'](arg1);
 }
 
 export function SetTaskbarProgress(arg1, arg2) {

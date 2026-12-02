@@ -608,6 +608,23 @@ func startVPNClient(parent context.Context, req Request, cb *callback, sink Sink
 			report: func(err error) { cb.Error(err.Error()) },
 		})
 	} else {
+		// A plain VPN client start (no DisconnectProtection) has no local
+		// argument of its own. Without -local the engine's own tunnel socket
+		// is captured by the routes below and the machine blackholes within
+		// seconds (tunnel dies ~20s later on both sides), so pin it to the
+		// physical uplink; if the uplink cannot be identified, refuse
+		// capture-route starts loudly instead of silently taking the host
+		// offline.
+		if !req.TunnelOnly && runtime.GOOS == "windows" && !hasLocalArg(extraArgs) {
+			if iface := defaultUplinkInterface(); iface != "" && !strings.EqualFold(iface, "gonc") {
+				extraArgs = strings.TrimSpace(extraArgs + " -local " + quoteLocalArg(iface))
+				emit(sink, "log", "info", "Engine sockets bound to physical interface "+iface+" to keep them out of the VPN routes")
+			} else if vpnconfig.CapturesDefaultRoute(routes) {
+				return nil, fmt.Errorf("physical uplink interface not detected; refusing to install capture routes (%s) without an engine -local binding because the tunnel would capture its own traffic and blackhole the machine", strings.Join(routes, ", "))
+			} else {
+				emit(sink, "log", "warn", "Physical uplink interface not detected; the engine's own traffic may be captured by the VPN routes")
+			}
+		}
 		session, err = goncembed.StartP2PTunnel(req.Password, req.UseUDP, linkConfig, extraArgs, cb)
 	}
 	if err != nil {
@@ -1296,4 +1313,72 @@ func failedVPNStart(helper *vpnhelper.Client, failure error) (*vpnClientStart, e
 		}
 	}
 	return nil, failure
+}
+
+// hasLocalArg reports whether extraArgs already pins -local (an interface or
+// endpoint); an explicit user binding always wins over the automatic one.
+func hasLocalArg(extraArgs string) bool {
+	for _, arg := range splitExtraArgs(extraArgs) {
+		if arg == "-local" || arg == "--local" ||
+			strings.HasPrefix(arg, "-local=") || strings.HasPrefix(arg, "--local=") {
+			return true
+		}
+	}
+	return false
+}
+
+// defaultUplinkInterface returns the name of the interface the OS would use to
+// reach a public address right now. On Windows the route table is consulted
+// first (pure lookup, no network I/O — reliable right after boot or under a
+// firewall that blocks probes); the UDP dial probe is the cross-platform and
+// secondary fallback. Returns "" when no clear uplink is found.
+func defaultUplinkInterface() string {
+	if runtime.GOOS == "windows" {
+		if name := winvpn.UplinkInterfaceName(); name != "" {
+			return name
+		}
+	}
+	for _, target := range []string{"8.8.8.8:80", "223.5.5.5:80", "1.1.1.1:80"} {
+		dialer := net.Dialer{Timeout: 1500 * time.Millisecond}
+		conn, err := dialer.Dial("udp", target)
+		if err != nil {
+			continue
+		}
+		local, ok := conn.LocalAddr().(*net.UDPAddr)
+		conn.Close()
+		if !ok || local.IP == nil || local.IP.IsLoopback() || local.IP.IsLinkLocalUnicast() {
+			continue
+		}
+		iface, err := interfaceByAddress(local.IP)
+		if err != nil || iface == nil {
+			continue
+		}
+		return iface.Name
+	}
+	return ""
+}
+
+// interfaceByAddress finds the interface owning an IP address.
+func interfaceByAddress(ip net.IP) (*net.Interface, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	for i := range ifaces {
+		addrs, err := ifaces[i].Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			ipnet, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			if ipnet.Contains(ip) {
+				iface := ifaces[i]
+				return &iface, nil
+			}
+		}
+	}
+	return nil, nil
 }
