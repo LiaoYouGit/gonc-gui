@@ -3282,3 +3282,19 @@ html.profile-dragging * {
   flex: 1;
   max-width: 320px;
 }
+
+/* 每行“浏览”按钮：紧凑内联，不撑高客户端行 */
+.vpn-browse-client {
+  margin-left: 8px;
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.vpn-share-ok,
+.vpn-share-none {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.vpn-share-ok .vpn-share-none-text { color: inherit; }

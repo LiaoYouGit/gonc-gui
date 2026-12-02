@@ -234,8 +234,8 @@ export function VpnServerShareInfo(arg1) {
   return window['go']['main']['App']['VpnServerShareInfo'](arg1);
 }
 
-export function VpnTransferBrowse(arg1) {
-  return window['go']['main']['App']['VpnTransferBrowse'](arg1);
+export function VpnTransferBrowse(arg1, arg2) {
+  return window['go']['main']['App']['VpnTransferBrowse'](arg1, arg2);
 }
 
 export function VpnTransferSetSharePaths(arg1, arg2) {

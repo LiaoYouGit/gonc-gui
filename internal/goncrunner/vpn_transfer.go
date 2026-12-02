@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"runtime/debug"
@@ -360,17 +359,52 @@ func (r *shareRelay) handle(c net.Conn) {
 	r.conns[upstream] = struct{}{}
 	r.mu.Unlock()
 	go func() {
-		io.Copy(upstream, c)
+		pumpIdle(upstream, c)
 		upstream.Close()
 		c.Close()
 	}()
-	io.Copy(c, upstream)
+	pumpIdle(c, upstream)
 	r.mu.Lock()
 	delete(r.conns, c)
 	delete(r.conns, upstream)
 	r.mu.Unlock()
 	c.Close()
 	upstream.Close()
+}
+
+// relayIdleTimeout is how long a relayed connection may stay silent before it
+// is torn down. A peer that quits mid-download leaves the TCP path hanging
+// (no FIN through a dead tunnel): without this deadline the io.Copy pairs and
+// the download above them block forever — the "0% progress / unresponsive
+// app" field symptom. Active transfers refresh the deadline on every read.
+const relayIdleTimeout = 75 * time.Second
+
+// pumpIdle copies src→dst, aborting when the connection is idle longer than
+// relayIdleTimeout. Unlike io.Copy it refreshes a read deadline before every
+// read, so a silently dead path (peer process killed, tunnel dropped) errors
+// out instead of hanging forever.
+func pumpIdle(dst net.Conn, src net.Conn) (written int64, err error) {
+	buf := make([]byte, 32*1024)
+	for {
+		if t, ok := src.(*net.TCPConn); ok {
+			_ = t.SetReadDeadline(time.Now().Add(relayIdleTimeout))
+		} else {
+			_ = src.SetReadDeadline(time.Now().Add(relayIdleTimeout))
+		}
+		n, readErr := src.Read(buf)
+		if n > 0 {
+			w, writeErr := dst.Write(buf[:n])
+			written += int64(w)
+			if writeErr != nil {
+				return written, writeErr
+			}
+		}
+		if readErr != nil {
+			// Idle-timeout (deadline exceeded) and normal EOF both end the
+			// pump; report them so callers can log distinctly if needed.
+			return written, readErr
+		}
+	}
 }
 
 func (r *shareRelay) stop() {
@@ -506,16 +540,31 @@ func (r *Runner) VpnTransferSummary() string {
 }
 
 // VpnTransferBrowsePeer opens the peer's file list through a local relay.
-func (r *Runner) VpnTransferBrowsePeer() error {
-	share, _, _ := r.VpnServerShare()
-	target := share
-	if target == "" {
-		// The server may not have announced in the ACK: fall back to the
-		// registry snapshot (server side knows each client's share endpoint).
+// ownerID 非空时浏览指定客户端的共享（服务端多客户端场景）；为空时沿用
+// 旧行为：优先服务端 ACK 通告，否则任取注册表中第一个带共享的客户端。
+func (r *Runner) VpnTransferBrowsePeer(ownerID string) error {
+	target := ""
+	if ownerID != "" {
 		for _, c := range goncembed.LinkClientsSnapshot() {
-			if c.Share != "" {
+			if c.OwnerID == ownerID {
 				target = c.Share
 				break
+			}
+		}
+		if target == "" {
+			return fmt.Errorf("client %s is not connected (or has no share)", ownerID)
+		}
+	} else {
+		share, _, _ := r.VpnServerShare()
+		target = share
+		if target == "" {
+			// The server may not have announced in the ACK: fall back to the
+			// registry snapshot (server side knows each client's share endpoint).
+			for _, c := range goncembed.LinkClientsSnapshot() {
+				if c.Share != "" {
+					target = c.Share
+					break
+				}
 			}
 		}
 	}

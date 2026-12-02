@@ -40,7 +40,9 @@ const strings = {
     peerFiles: '对端文件',
     peerLabel: '对端',
     browse: '浏览对端文件',
-    browsing: '已连接对端文件列表',
+    browseClient: '浏览',
+    browsing: '已连接文件列表',
+    browseTarget: '正在浏览',
     closeBrowse: '断开浏览',
     refresh: '刷新',
     downloadSelected: '下载所选',
@@ -53,6 +55,7 @@ const strings = {
     size: '大小',
     saveHint: '下载保存到系统默认下载目录',
     shareUnavailable: '对端未开启文件共享（可能是旧版本）',
+    udpHint: '提示：TCP 隧道传输大文件易拥塞断线，大文件传输建议两端开启「使用UDP」。',
   },
   en: {
     clients: 'Connected clients',
@@ -74,7 +77,9 @@ const strings = {
     peerFiles: 'Peer files',
     peerLabel: 'Peer',
     browse: 'Browse peer files',
-    browsing: 'Peer file list connected',
+    browseClient: 'Browse',
+    browsing: 'Peer list connected',
+    browseTarget: 'Browsing',
     closeBrowse: 'Disconnect browse',
     refresh: 'Refresh',
     downloadSelected: 'Download selected',
@@ -87,6 +92,7 @@ const strings = {
     size: 'Size',
     saveHint: 'Downloads go to the system default download folder',
     shareUnavailable: 'Peer has no file share (older version?)',
+    udpHint: 'Tip: bulk transfers over a TCP tunnel can stall and drop the link; enable "Use UDP" on both ends for large files.',
   },
 } as const;
 
@@ -143,6 +149,7 @@ export default function VpnTransferPanel(props: { lang: PanelLang; mode: PanelMo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [browseUrl, setBrowseUrl] = useState('');
+  const [browseTarget, setBrowseTarget] = useState('');
   const [browseLoading, setBrowseLoading] = useState(false);
   const [rows, setRows] = useState<RemoteRow[]>([]);
   const [dir, setDir] = useState('/');
@@ -224,6 +231,7 @@ export default function VpnTransferPanel(props: { lang: PanelLang; mode: PanelMo
   useEffect(() => {
     if (!running) {
       setBrowseUrl('');
+      setBrowseTarget('');
       setRows([]);
       setProgress(null);
       setDownloading(false);
@@ -233,19 +241,36 @@ export default function VpnTransferPanel(props: { lang: PanelLang; mode: PanelMo
 
   const loadRows = async (path: string, silent = false) => {
     if (!browseUrl) return;
-    if (!silent) setBrowseLoading(true);
+    if (!silent) {
+      setBrowseLoading(true);
+    } else if (browseLoadingRef.current || downloadingRef.current) {
+      return; // never stomp an in-flight manual refresh or download listing
+    }
     try {
       const list = await RemoteFiles(path);
       const files = (list?.files || []) as RemoteRow[];
       setRows(files);
       setDir(path || '/');
-      setSelected(new Set());
+      if (!silent) setSelected(new Set());
     } catch (err) {
-      setError(String(err));
+      if (!silent) setError(String(err));
     } finally {
-      setBrowseLoading(false);
+      if (!silent) setBrowseLoading(false);
     }
   };
+
+  const browseLoadingRef = useRef(false);
+  const downloadingRef = useRef(false);
+  useEffect(() => { browseLoadingRef.current = browseLoading; }, [browseLoading]);
+  useEffect(() => { downloadingRef.current = downloading; }, [downloading]);
+
+  // 浏览期间静默自动刷新列表：对端中途添加的文件无需手动刷新即可看到。
+  useEffect(() => {
+    if (!browseUrl || !running) return;
+    const timer = window.setInterval(() => { void loadRows(dir, true); }, 10000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [browseUrl, running, dir]);
 
   useEffect(() => {
     if (browseUrl) void loadRows('/');
@@ -286,13 +311,15 @@ export default function VpnTransferPanel(props: { lang: PanelLang; mode: PanelMo
     }
   };
 
-  const startBrowse = async () => {
+  const startBrowse = async (owner?: LinkClientInfo) => {
     setError('');
     setBusy(true);
+    setBrowseTarget(owner ? (owner.hostname || owner.app || owner.endpoint) : (mode === 'vpnClient' ? (peerInfo.hostname || peerInfo.app || t.peerLabel) : ''));
     try {
-      await VpnTransferBrowse(mode);
+      await VpnTransferBrowse(mode, owner?.ownerId || '');
       // readiness arrives via vpn_receive_ready; keep the button busy meanwhile
     } catch (err) {
+      setBrowseTarget('');
       setError(String(err));
     } finally {
       setBusy(false);
@@ -305,6 +332,7 @@ export default function VpnTransferPanel(props: { lang: PanelLang; mode: PanelMo
       await VpnTransferStopBrowse(mode);
     } finally {
       setBrowseUrl('');
+      setBrowseTarget('');
       setRows([]);
     }
   };
@@ -408,6 +436,17 @@ export default function VpnTransferPanel(props: { lang: PanelLang; mode: PanelMo
                     <span title={client.endpoint}>{client.endpoint}</span>
                     <span className={client.share ? 'vpn-share-ok' : 'vpn-share-none'}>
                       {client.share ? `✓ ${client.share}` : (legacy ? '—' : t.shareUnavailable)}
+                      {!legacy && client.share && (
+                        <button
+                          type="button"
+                          className="quiet-action vpn-browse-client"
+                          disabled={busy}
+                          onClick={() => startBrowse(client)}
+                          title={t.browse}
+                        >
+                          {t.browseClient}
+                        </button>
+                      )}
                     </span>
                     <span>{formatDuration(new Date(client.connectedAt).getTime())}</span>
                     <span className="vpn-client-traffic">{formatBytes(client.inBytes)} / {formatBytes(client.outBytes)}</span>
@@ -444,17 +483,18 @@ export default function VpnTransferPanel(props: { lang: PanelLang; mode: PanelMo
           <div className="vpn-transfer-actions">
             {!browseUrl ? (
               <>
-                <button type="button" className="quiet-action" disabled={busy} onClick={startBrowse}>{busy ? '…' : t.browse}</button>
+                <button type="button" className="quiet-action" disabled={busy} onClick={() => startBrowse()}>{busy ? '…' : t.browse}</button>
                 {mode === 'vpnClient' && !peerInfo.share && <span className="field-hint">{t.shareUnavailable}</span>}
               </>
             ) : (
               <>
-                <span className="connection-chip connected"><span className="dot connected" />{t.browsing}</span>
+                <span className="connection-chip connected"><span className="dot connected" />{t.browseTarget}{browseTarget ? ` ${browseTarget}` : ''}</span>
                 <button type="button" className="icon-button" disabled={browseLoading} onClick={() => loadRows(dir)} aria-label={t.refresh} title={t.refresh}>↻</button>
                 <button type="button" className="ghost danger-text" onClick={stopBrowse}>{t.closeBrowse}</button>
               </>
             )}
           </div>
+          <p className="field-hint">{t.udpHint}</p>
           {browseUrl && (
             <div className="vpn-browse">
               <div className="remote-toolbar">

@@ -893,7 +893,14 @@ func (a *App) StopHTTPDownload() error {
 		cancel()
 	}
 	if done != nil {
-		<-done
+		// ctx cancel aborts the in-flight HTTP reads, but a downloader stuck in
+		// a retry backoff could delay `done` arbitrarily; never let a stuck
+		// download block the stop/quit path (field symptom: unresponsive app
+		// when the peer quits mid-download).
+		select {
+		case <-done:
+		case <-time.After(8 * time.Second):
+		}
 	}
 	return nil
 }
@@ -955,13 +962,14 @@ func (a *App) VpnTransferSummary(mode string) string {
 }
 
 // VpnTransferBrowse opens the peer's file list (downloads then reuse the
-// receive bindings against the browse endpoint).
-func (a *App) VpnTransferBrowse(mode string) error {
+// receive bindings against the browse endpoint). ownerId selects a specific
+// connected client on the server side; empty keeps the previous behaviour.
+func (a *App) VpnTransferBrowse(mode string, ownerId string) error {
 	runner, err := a.runnerForMode(goncrunner.Mode(mode))
 	if err != nil {
 		return err
 	}
-	return runner.VpnTransferBrowsePeer()
+	return runner.VpnTransferBrowsePeer(ownerId)
 }
 
 // VpnTransferStopBrowse closes the peer browse session.

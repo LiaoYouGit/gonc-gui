@@ -125,7 +125,7 @@ export function VpnServerClients(arg1:string):Promise<Array<apps.LinkClientInfo>
 
 export function VpnServerShareInfo(arg1:string):Promise<Record<string, string>>;
 
-export function VpnTransferBrowse(arg1:string):Promise<void>;
+export function VpnTransferBrowse(arg1:string,arg2:string):Promise<void>;
 
 export function VpnTransferSetSharePaths(arg1:string,arg2:Array<string>):Promise<void>;
 

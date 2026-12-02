@@ -144,15 +144,15 @@ func TestVpnTransferE2E(t *testing.T) {
 	}
 
 	// Client browses the server's files (via ACK share endpoint).
-	browseAndDownload(t, ctx, "client->server", client, clientEvents, downloadDir, "hello-server.txt", "from server "+password)
+	browseAndDownload(t, ctx, "client->server", client, clientEvents, downloadDir, "hello-server.txt", "from server "+password, "")
 
 	// Server browses the client's files (via registry share endpoint + hub).
-	browseAndDownload(t, ctx, "server->client", server, serverEvents, downloadDir, "hello-client.txt", "from client "+password)
+	browseAndDownload(t, ctx, "server->client", server, serverEvents, downloadDir, "hello-client.txt", "from client "+password, "")
 }
 
-func browseAndDownload(t *testing.T, ctx context.Context, label string, runner *Runner, events chan Event, downloadDir, wantFile, wantContent string) {
+func browseAndDownload(t *testing.T, ctx context.Context, label string, runner *Runner, events chan Event, downloadDir, wantFile, wantContent string, ownerID string) {
 	t.Helper()
-	if err := runner.VpnTransferBrowsePeer(); err != nil {
+	if err := runner.VpnTransferBrowsePeer(ownerID); err != nil {
 		t.Fatalf("%s browse: %v", label, err)
 	}
 	defer runner.VpnTransferStopBrowse()
@@ -385,7 +385,20 @@ func runE2EChildRole(t *testing.T, role string) {
 			}
 			return false
 		})
-		time.Sleep(40 * time.Second) // 给客户端浏览/下载留时间
+		// 服务端按 ownerID 定向浏览该客户端的共享（多客户端时的定向路径），
+		// 并实际下载一个客户端文件验证双向链路。
+		owner := ""
+		for _, c := range server.VpnServerClients() {
+			if c.App != "" && c.Share != "" {
+				owner = c.OwnerID
+				break
+			}
+		}
+		if owner == "" {
+			t.Fatalf("registry has no client owner id to browse")
+		}
+		browseAndDownload(t, ctx, "server->client(by-owner)", server, events, downloadDir, "hello-client.txt", "from client "+password, owner)
+		time.Sleep(20 * time.Second) // 给客户端浏览/下载留时间
 	case "client":
 		client := New()
 		if err := client.Start(ctx, Request{
@@ -403,7 +416,10 @@ func runE2EChildRole(t *testing.T, role string) {
 			share, _, _ := client.VpnServerShare()
 			return share != ""
 		})
-		browseAndDownload(t, ctx, "client->server", client, events, downloadDir, "hello-server.txt", "from server "+password)
+		browseAndDownload(t, ctx, "client->server", client, events, downloadDir, "hello-server.txt", "from server "+password, "")
+		// 保持会话存活给服务端子进程的按-owner 浏览留时间：客户端一退，
+		// 隧道收线会把服务端正在进行的浏览/下载一并掐断。
+		time.Sleep(60 * time.Second)
 	default:
 		t.Fatalf("unknown role %q", role)
 	}
