@@ -151,6 +151,18 @@ export namespace main {
 	        this.defaultSaveDir = source["defaultSaveDir"];
 	    }
 	}
+	export class LocalNetDiagnosisInfo {
+	    hasGlobalIPv6: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalNetDiagnosisInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.hasGlobalIPv6 = source["hasGlobalIPv6"];
+	    }
+	}
 	export class ReceivedFileActionResult {
 	    unavailable: boolean;
 	    error: string;

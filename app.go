@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -573,6 +574,59 @@ func (a *App) IsAdministrator() bool {
 
 func (a *App) LoadVPNProfiles() (VPNProfileStore, error) {
 	return vpnprofile.Load()
+}
+
+// LocalNetDiagnosisInfo 汇总 UDP 开关相关的本机网络状况，供 UI 提示。
+type LocalNetDiagnosisInfo struct {
+	// HasGlobalIPv6：本机任一已启用、非回环接口上存在 2000::/3 全球单播
+	// IPv6 地址。没有它不代表 UDP 不可用（NAT 兼容时 IPv4 打洞即可），
+	// 但它是穿透对称型 NAT 的主要途径。
+	HasGlobalIPv6 bool `json:"hasGlobalIPv6"`
+}
+
+func (a *App) LocalNetDiagnosis() LocalNetDiagnosisInfo {
+	return LocalNetDiagnosisInfo{HasGlobalIPv6: hasGlobalIPv6Address()}
+}
+
+// hasGlobalIPv6Address 报告本机是否有可出公网的 IPv6 地址（2000::/3）。
+// 排除链路本地 fe80::/10、ULA fc00::/7、回环与未启用接口。
+func hasGlobalIPv6Address() bool {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	for i := range ifaces {
+		if ifaces[i].Flags&net.FlagUp == 0 || ifaces[i].Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := ifaces[i].Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil {
+				continue
+			}
+			ip6 := ip.To16()
+			if ip6 == nil || ip.To4() != nil {
+				continue // IPv4 或 IPv4-mapped
+			}
+			if ip.IsLinkLocalUnicast() || ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
+				continue
+			}
+			if ip6[0]&0xE0 == 0x20 { // 2000::/3 全球单播
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a *App) SaveVPNProfiles(store VPNProfileStore) error {

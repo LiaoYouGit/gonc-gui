@@ -35,6 +35,8 @@ export function IsAdministrator():Promise<boolean>;
 
 export function LoadVPNProfiles():Promise<vpnprofile.Store>;
 
+export function LocalNetDiagnosis():Promise<main.LocalNetDiagnosisInfo>;
+
 export function NearbyAccept(arg1:string):Promise<void>;
 
 export function NearbyCancel(arg1:string):Promise<void>;

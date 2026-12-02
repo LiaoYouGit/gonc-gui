@@ -2167,6 +2167,16 @@ html.profile-dragging * {
   text-align: right;
 }
 
+/* UDP 诊断/本机 IPv6 提示：信息性文字，弱化显示 */
+.vpn-udp-diagnosis {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .vpn-configuration-failure {
   margin: 0 16px 14px;
   color: var(--danger);

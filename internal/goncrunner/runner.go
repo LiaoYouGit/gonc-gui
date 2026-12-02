@@ -84,6 +84,12 @@ type P2PStatusReport struct {
 	Peer      string `json:"peer"`
 	Timestamp int64  `json:"timestamp"`
 	PID       int    `json:"pid"`
+	// 连接诊断：成功通道两端 NAT 类型与公网 IPv6 数量（仅 P2P 打洞路径
+	// 有值）。UI 用它解释“为什么没走 UDP / 怎样才能走 UDP”。
+	LocalNAT   string `json:"localNat,omitempty"`
+	RemoteNAT  string `json:"remoteNat,omitempty"`
+	LocalIPv6  int    `json:"localIpv6,omitempty"`
+	RemoteIPv6 int    `json:"remoteIpv6,omitempty"`
 }
 
 type Sink func(Event)
@@ -1034,16 +1040,30 @@ func (c *callback) Event(level string, message string) {
 }
 
 func (c *callback) P2PReport(topic string, side string, status string, network string, mode string, peer string, timestamp int64, pid int) {
-	c.vpnEventMu.Lock()
-	defer c.vpnEventMu.Unlock()
-	report := P2PStatusReport{
+	c.p2pReportCommon(P2PStatusReport{
 		Topic: topic, Status: status, Network: network, Mode: mode,
 		Side: string(c.mode), Peer: peer, Timestamp: timestamp, PID: pid,
-	}
+	})
+}
+
+// P2PReportDetail 实现 goncembed.P2PReportDetailer：接收带 NAT/IPv6
+// 诊断字段的连接报告（老宿主未实现该接口时引擎仍发位置参数版）。
+func (c *callback) P2PReportDetail(r goncembed.P2PReportDetail) {
+	c.p2pReportCommon(P2PStatusReport{
+		Topic: r.Topic, Status: r.Status, Network: r.Network, Mode: r.Mode,
+		Side: string(c.mode), Peer: r.Peer, Timestamp: r.Timestamp, PID: r.PID,
+		LocalNAT: r.LocalNAT, RemoteNAT: r.RemoteNAT,
+		LocalIPv6: r.LocalIPv6, RemoteIPv6: r.RemoteIPv6,
+	})
+}
+
+func (c *callback) p2pReportCommon(report P2PStatusReport) {
+	c.vpnEventMu.Lock()
+	defer c.vpnEventMu.Unlock()
 	if c.onP2PReport != nil && !c.onP2PReport(report) {
 		return
 	}
-	if c.onTunnelLost != nil && tunnelDisconnected(status) {
+	if c.onTunnelLost != nil && tunnelDisconnected(report.Status) {
 		c.onTunnelLost()
 	}
 	if c.vpnDetails != nil {

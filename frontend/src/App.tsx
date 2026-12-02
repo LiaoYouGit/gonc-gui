@@ -62,6 +62,7 @@ import {
   IsAdministrator,
   ImportClipboard,
   LoadVPNProfiles,
+  LocalNetDiagnosis,
   NearbyLogs,
   NearbySetDiscovering,
   OpenSaveDir,
@@ -129,6 +130,11 @@ type P2PReport = {
   timestamp: number;
   pid: number;
   clientRunId?: number;
+  // 连接诊断（仅 P2P 打洞路径有值）：成功通道两端 NAT 类型与公网 IPv6 数量
+  localNat?: string;
+  remoteNat?: string;
+  localIpv6?: number;
+  remoteIpv6?: number;
 };
 
 type DownloadEvent = {
@@ -553,6 +559,17 @@ const text = {
     addContentFirst: '请先添加要分享的内容',
     enterPassphraseFirst: '请先输入口令',
     udpHint: '默认开启：UDP（KCP）优先，提升大文件传输吞吐；UDP 不通时自动回退 TCP，无需手动切换。',
+    udpLocalV6Checking: '正在检测本机公网 IPv6…',
+    udpLocalV6Yes: '本机公网 IPv6：已就绪（UDP 打洞条件更好）。',
+    udpLocalV6No: '本机无公网 IPv6。UDP 不依赖 IPv6：两端 NAT 兼容时 IPv4 可直连 UDP；IPv6 主要用于穿透对称型 NAT，如需 UDP 可在路由器开启 IPv6。',
+    udpDiagRelay: '直连未成功，当前经中继转发，速度受中继带宽限制。',
+    udpDiagSymmPeer: '对端为对称型 NAT：它对每个目标使用不同的端口映射，UDP 打洞无法命中，已自动改走 TCP 直连。要启用 UDP：给两端开通公网 IPv6（如本机路由器开启 IPv6），或让对端更换 NAT 环境（如部分手机热点）。',
+    udpDiagSymmLocal: '本机为对称型 NAT：UDP 打洞无法命中对端预报的端口，已自动改走 TCP 直连。要启用 UDP：给两端开通公网 IPv6，或更换本机网络环境。',
+    udpDiagSymmBoth: '两端均为对称型 NAT：UDP 打洞不可行，已自动改走 TCP 直连。要启用 UDP：给两端开通公网 IPv6。',
+    udpDiagSymmPeerV6: '对端为对称型 NAT，两端虽有 IPv6 但 UDP 打洞未成功（可能被防火墙拦截），当前走 TCP 直连。',
+    udpDiagSymmLocalV6: '本机为对称型 NAT，两端虽有 IPv6 但 UDP 打洞未成功（可能被防火墙拦截），当前走 TCP 直连。',
+    udpDiagSymmBothV6: '两端均为对称型 NAT，虽有 IPv6 但 UDP 打洞未成功（可能被防火墙拦截），当前走 TCP 直连。',
+    udpDiagFallback: '当前 NAT 组合下 UDP 打洞未成功，已自动回退 TCP 直连。',
     protocolAuto: '自动（TCP/UDP）',
     udpHintShort: '如果和对方不在同一局域网，建议开启 UDP 优化跨网络传输。',
     udpMoreDetails: '详细说明',
@@ -891,6 +908,17 @@ const text = {
     addContentFirst: 'Add something to share first',
     enterPassphraseFirst: 'Enter a passphrase first',
     udpHint: 'On by default: UDP (KCP) is preferred for bulk-transfer throughput; TCP is the automatic fallback when UDP is unavailable.',
+    udpLocalV6Checking: 'Checking local public IPv6…',
+    udpLocalV6Yes: 'Local public IPv6: ready (better UDP punching odds).',
+    udpLocalV6No: 'No public IPv6 on this machine. UDP does not require IPv6: with compatible NATs, IPv4 UDP punching works fine; IPv6 mainly helps punch through symmetric NAT — enable IPv6 on your router if needed.',
+    udpDiagRelay: 'Direct connection failed; traffic is relayed and speed depends on relay bandwidth.',
+    udpDiagSymmPeer: 'The peer is behind a symmetric NAT: it maps a different port for every destination, so UDP punching cannot hit. Automatically fell back to TCP direct. To get UDP: enable public IPv6 on both ends (router IPv6), or move the peer to a non-symmetric NAT network (e.g. some phone hotspots).',
+    udpDiagSymmLocal: 'This machine is behind a symmetric NAT: UDP punching cannot hit the peer\'s pre-announced port. Automatically fell back to TCP direct. To get UDP: enable public IPv6 on both ends, or change this machine\'s network.',
+    udpDiagSymmBoth: 'Both ends are behind symmetric NAT: UDP punching is impossible; automatically fell back to TCP direct. To get UDP: enable public IPv6 on both ends.',
+    udpDiagSymmPeerV6: 'The peer is behind a symmetric NAT; both ends have IPv6 but UDP punching failed (possibly firewalled) — currently on TCP direct.',
+    udpDiagSymmLocalV6: 'This machine is behind a symmetric NAT; both ends have IPv6 but UDP punching failed (possibly firewalled) — currently on TCP direct.',
+    udpDiagSymmBothV6: 'Both ends are behind symmetric NAT; IPv6 exists but UDP punching failed (possibly firewalled) — currently on TCP direct.',
+    udpDiagFallback: 'UDP punching did not succeed with this NAT combination; automatically fell back to TCP direct.',
     protocolAuto: 'Auto (TCP/UDP)',
     udpHintShort: 'If the peer is not on the same LAN, enable UDP to optimize cross-network transfer.',
     udpMoreDetails: 'More details',
@@ -1174,6 +1202,7 @@ function App() {
   const [vpnServerP2PReports, setVpnServerP2PReports] = useState<Record<string, P2PReport>>({});
   const [vpnClientP2PReport, setVpnClientP2PReport] = useState<P2PReport | null>(null);
   const [vpnClientHasConnected, setVpnClientHasConnected] = useState(false);
+  const [localHasGlobalIPv6, setLocalHasGlobalIPv6] = useState<boolean | null>(null);
   const [remoteList, setRemoteList] = useState<RemoteList | null>(null);
   const [remoteListLoading, setRemoteListLoading] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
@@ -1768,6 +1797,11 @@ function App() {
       OnFileDropOff();
     };
   }, [mode]);
+
+  // 本机 IPv6 状况（UDP 开关下方提示用）：挂载时检测一次。
+  useEffect(() => {
+    LocalNetDiagnosis().then((r) => setLocalHasGlobalIPv6(!!r?.hasGlobalIPv6)).catch(() => setLocalHasGlobalIPv6(false));
+  }, []);
 
   // Nearby writes discovery and connection steps to the same activity log.
   useEffect(() => {
@@ -3809,6 +3843,9 @@ function App() {
                 <Metric label={t.connectionRoute} value={routeLabel(vpnClientP2PReport?.mode || '', t)} />
                 <Metric label={t.vpnDuration} value={vpnDurationText} />
               </div>
+              {udpDiagnosisText(vpnClientP2PReport, t) && (
+                <p className="vpn-udp-diagnosis" role="status">{udpDiagnosisText(vpnClientP2PReport, t)}</p>
+              )}
             </section>
             <section className="vpn-detail-group" aria-label={t.vpnTrafficStats}>
               <div className="stats-row vpn-summary-grid">
@@ -3866,6 +3903,7 @@ function App() {
           </div>
           <SettingsSection title={t.sectionConnection} summary={`${vpnClientUseUDP ? 'UDP' : t.protocolAuto}${vpnClientP2PWithLAN ? ' · LAN' : ''}`}>
             <Toggle label={t.useUDP} hint={t.udpHint} checked={vpnClientUseUDP} disabled={vpnClientRunning} onChange={(checked) => setVpnProfileField('useUdp', checked)} />
+            <p className="vpn-udp-diagnosis">{localIPv6Hint(t, localHasGlobalIPv6)}</p>
             <Toggle label={t.p2pWithLan} hint={t.p2pWithLanHint} checked={vpnClientP2PWithLAN} disabled={vpnClientRunning} onChange={(checked) => setVpnProfileField('p2pWithLan', checked)} />
           </SettingsSection>
           <SettingsSection title={t.sectionRouting} summary={vpnClientTunnelOnly ? t.tunnelOnly : `${t.systemVpn}${hasIPv6Routes(vpnClientRouteCIDRs) ? ' · IPv6' : ''}`}>
@@ -4001,6 +4039,7 @@ function App() {
         <div className="card-body form-stack">
           <div className="toggle-list">
             <Toggle label={t.useUDP} hint={t.udpHint} checked={vpnServerUseUDP} disabled={vpnServerConfigLocked} onChange={setVpnServerUseUDP} />
+            <p className="vpn-udp-diagnosis">{localIPv6Hint(t, localHasGlobalIPv6)}</p>
             <Toggle label={t.p2pWithLan} hint={t.p2pWithLanHint} checked={vpnServerP2PWithLAN} disabled={vpnServerConfigLocked} onChange={setVpnServerP2PWithLAN} />
           </div>
           <div className="field">
@@ -4544,6 +4583,46 @@ function routeLabel(modeValue: string, t: typeof text.zh) {
     return t.lanRoute;
   }
   return '-';
+}
+
+// localIPv6Hint：UDP 开关下方的本机网络提示——如实说明本机有没有公网
+// IPv6，并澄清 UDP 不依赖 IPv6，避免“没有 IPv6 就用不了 UDP”的误解。
+function localIPv6Hint(t: typeof text.zh, available: boolean | null): string {
+  if (available === null) {
+    return t.udpLocalV6Checking;
+  }
+  return available ? t.udpLocalV6Yes : t.udpLocalV6No;
+}
+
+// udpDiagnosisText：连接走的是 TCP（或中继）时，用引擎上报的 NAT/IPv6
+// 诊断字段解释“为什么没走 UDP、怎样才能走 UDP”。UDP 走通或未连接时返回
+// null（不渲染）。注意 UDP 不依赖 IPv6——非对称 NAT 组合下 IPv4 打洞即可；
+// IPv6 主要用于穿透对称型 NAT，文案里如实区分，避免误导用户。
+function udpDiagnosisText(report: P2PReport | null, t: typeof text.zh): string | null {
+  if (!report || report.status !== 'connected') {
+    return null;
+  }
+  const network = (report.network || '').toLowerCase();
+  const mode = (report.mode || '').toLowerCase();
+  if (network.includes('udp')) {
+    return null;
+  }
+  if (mode.includes('relay')) {
+    return t.udpDiagRelay;
+  }
+  const localSymm = (report.localNat || '').trim().toLowerCase() === 'symm';
+  const remoteSymm = (report.remoteNat || '').trim().toLowerCase() === 'symm';
+  const v6Pair = (report.localIpv6 ?? 0) > 0 && (report.remoteIpv6 ?? 0) > 0;
+  if (localSymm && remoteSymm) {
+    return v6Pair ? t.udpDiagSymmBothV6 : t.udpDiagSymmBoth;
+  }
+  if (remoteSymm) {
+    return v6Pair ? t.udpDiagSymmPeerV6 : t.udpDiagSymmPeer;
+  }
+  if (localSymm) {
+    return v6Pair ? t.udpDiagSymmLocalV6 : t.udpDiagSymmLocal;
+  }
+  return t.udpDiagFallback;
 }
 
 function normalizeP2PStatus(status: string) {

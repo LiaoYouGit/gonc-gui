@@ -54,6 +54,10 @@ export function LoadVPNProfiles() {
   return window['go']['main']['App']['LoadVPNProfiles']();
 }
 
+export function LocalNetDiagnosis() {
+  return window['go']['main']['App']['LocalNetDiagnosis']();
+}
+
 export function NearbyAccept(arg1) {
   return window['go']['main']['App']['NearbyAccept'](arg1);
 }
