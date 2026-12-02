@@ -199,6 +199,7 @@ type VPNProfile = {
   name: string;
   passphrase: string;
   useUdp: boolean;
+  udpAutoDefault?: boolean;
   p2pWithLan: boolean;
   routeIpv6: boolean;
   dnsServers: string;
@@ -551,7 +552,7 @@ const text = {
     stopVpnServer: '停止 VPN 服务端',
     addContentFirst: '请先添加要分享的内容',
     enterPassphraseFirst: '请先输入口令',
-    udpHint: '关闭时自动选择协议，通常先尝试 TCP，再回退到 UDP；开启后强制只使用 UDP。',
+    udpHint: '默认开启：UDP（KCP）优先，提升大文件传输吞吐；UDP 不通时自动回退 TCP，无需手动切换。',
     protocolAuto: '自动（TCP/UDP）',
     udpHintShort: '如果和对方不在同一局域网，建议开启 UDP 优化跨网络传输。',
     udpMoreDetails: '详细说明',
@@ -889,7 +890,7 @@ const text = {
     stopVpnServer: 'Stop VPN Server',
     addContentFirst: 'Add something to share first',
     enterPassphraseFirst: 'Enter a passphrase first',
-    udpHint: 'Off: the protocol is chosen automatically, usually trying TCP first and then falling back to UDP. On: only UDP is used.',
+    udpHint: 'On by default: UDP (KCP) is preferred for bulk-transfer throughput; TCP is the automatic fallback when UDP is unavailable.',
     protocolAuto: 'Auto (TCP/UDP)',
     udpHintShort: 'If the peer is not on the same LAN, enable UDP to optimize cross-network transfer.',
     udpMoreDetails: 'More details',
@@ -1133,12 +1134,12 @@ function App() {
   const [saveDir, setSaveDir] = useState('');
   const [currentRemotePath, setCurrentRemotePath] = useState('/');
   const [useUDP, setUseUDP] = useState(false);
-  const [vpnServerUseUDP, setVpnServerUseUDP] = useState(false);
+  const [vpnServerUseUDP, setVpnServerUseUDP] = useState(true);
   const [vpnServerP2PWithLAN, setVpnServerP2PWithLAN] = useState(false);
   const [vpnServerUpstream, setVpnServerUpstream] = useState('');
   const [vpnServerDNSForward, setVpnServerDNSForward] = useState('');
   const [vpnServerExtraArgs, setVpnServerExtraArgs] = useState('');
-  const [vpnClientUseUDP, setVpnClientUseUDP] = useState(false);
+  const [vpnClientUseUDP, setVpnClientUseUDP] = useState(true);
   const [vpnClientP2PWithLAN, setVpnClientP2PWithLAN] = useState(false);
   const [vpnClientTunnelOnly, setVpnClientTunnelOnly] = useState(false);
   const [vpnClientDisconnectProtection, setVpnClientDisconnectProtection] = useState(false);
@@ -4442,7 +4443,8 @@ function defaultVpnProfile(name: string): VPNProfile {
   return {
     name: name || 'Default',
     passphrase: '',
-    useUdp: false,
+    useUdp: true,
+    udpAutoDefault: true,
     p2pWithLan: false,
     routeIpv6: true, // Compatibility field for older importers; not a setting.
     dnsServers: defaultVpnDNS,
@@ -4466,7 +4468,8 @@ function normalizeVpnProfile(profile: Partial<VPNProfile>, t: typeof text.zh): V
   return {
     name: String(profile.name || t.vpnProfileDefaultName).trim() || t.vpnProfileDefaultName,
     passphrase: String(profile.passphrase || '').trim(),
-    useUdp: Boolean(profile.useUdp),
+    useUdp: profile.useUdp !== false,
+    udpAutoDefault: profile.udpAutoDefault !== false,
     p2pWithLan: Boolean(profile.p2pWithLan),
     routeIpv6: hasIPv6Routes(String(profile.routeCidrs || defaultVpnRoutes)),
     dnsServers: normalizeLines(String(profile.dnsServers || defaultVpnDNS)) || defaultVpnDNS,

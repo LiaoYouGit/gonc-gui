@@ -55,7 +55,7 @@ const strings = {
     size: '大小',
     saveHint: '下载保存到系统默认下载目录',
     shareUnavailable: '对端未开启文件共享（可能是旧版本）',
-    udpHint: '提示：TCP 隧道传输大文件易拥塞断线，大文件传输建议两端开启「使用UDP」。',
+    udpHint: '传输默认 UDP 优先（大文件更快）；UDP 不通时自动回退 TCP，超大文件可能较慢。',
   },
   en: {
     clients: 'Connected clients',
@@ -92,7 +92,7 @@ const strings = {
     size: 'Size',
     saveHint: 'Downloads go to the system default download folder',
     shareUnavailable: 'Peer has no file share (older version?)',
-    udpHint: 'Tip: bulk transfers over a TCP tunnel can stall and drop the link; enable "Use UDP" on both ends for large files.',
+    udpHint: 'Transfers prefer UDP automatically (faster bulk files); TCP is the fallback when UDP is unavailable and may be slower for large files.',
   },
 } as const;
 

@@ -60,3 +60,24 @@ func TestLANDiscoveryProfileCompatibility(t *testing.T) {
 		t.Fatal("LAN discovery preference was lost on import")
 	}
 }
+
+// TestUDPAutoDefaultMigration：旧版配置（无 udpAutoDefault 标记）加载时
+// 一次性开启 UDP 并打标记；已迁移配置的用户显式关闭（UseUDP=false 且有
+// 标记）不再被覆盖。
+func TestUDPAutoDefaultMigration(t *testing.T) {
+	legacy := &Store{Version: 1, Profiles: []Profile{{Name: "Old", UseUDP: false}}}
+	migrateUDPDDefault(legacy)
+	if !legacy.Profiles[0].UseUDP || !legacy.Profiles[0].UDPAutoDefault {
+		t.Fatalf("legacy profile not migrated: %+v", legacy.Profiles[0])
+	}
+
+	explicitOff := &Store{Version: 1, Profiles: []Profile{{Name: "Off", UseUDP: false, UDPAutoDefault: true}}}
+	migrateUDPDDefault(explicitOff)
+	if explicitOff.Profiles[0].UseUDP {
+		t.Fatalf("explicit UDP off was overridden: %+v", explicitOff.Profiles[0])
+	}
+
+	if !DefaultProfile("New").UseUDP || !DefaultProfile("New").UDPAutoDefault {
+		t.Fatalf("new profiles must default to UDP on: %+v", DefaultProfile("New"))
+	}
+}

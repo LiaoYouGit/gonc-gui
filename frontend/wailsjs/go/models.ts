@@ -734,6 +734,7 @@ export namespace vpnprofile {
 	    name: string;
 	    passphrase: string;
 	    useUdp: boolean;
+	    udpAutoDefault?: boolean;
 	    p2pWithLan: boolean;
 	    routeIpv6: boolean;
 	    dnsServers: string;
@@ -756,6 +757,7 @@ export namespace vpnprofile {
 	        this.name = source["name"];
 	        this.passphrase = source["passphrase"];
 	        this.useUdp = source["useUdp"];
+	        this.udpAutoDefault = source["udpAutoDefault"];
 	        this.p2pWithLan = source["p2pWithLan"];
 	        this.routeIpv6 = source["routeIpv6"];
 	        this.dnsServers = source["dnsServers"];

@@ -23,16 +23,20 @@ type Profile struct {
 	Name                 string `json:"name"`
 	Passphrase           string `json:"passphrase"`
 	UseUDP               bool   `json:"useUdp"`
-	P2PWithLAN           bool   `json:"p2pWithLan"`
-	RouteIPv6            bool   `json:"routeIpv6"`
-	DNSServers           string `json:"dnsServers"`
-	RouteCIDRs           string `json:"routeCidrs"`
-	LinkConfig           string `json:"linkConfig"`
-	MTU                  int    `json:"mtu"`
-	RouteMetric          int    `json:"routeMetric"`
-	BlockDNSLeak         bool   `json:"blockDnsLeak"`
-	ExtraArgs            string `json:"extraArgs"`
-	TunnelOnly           bool   `json:"tunnelOnly"`
+	// UDPAutoDefault 标记该配置已经历"UDP 默认开启"迁移（引擎 -u 已是
+	// UDP 优先 + TCP 自动回退，VPN 模式默认启用）。为 false 时 Load 会
+	// 一次性置 UseUDP=true 并打上标记；此后用户显式关闭的选择原样保留。
+	UDPAutoDefault bool   `json:"udpAutoDefault,omitempty"`
+	P2PWithLAN     bool   `json:"p2pWithLan"`
+	RouteIPv6      bool   `json:"routeIpv6"`
+	DNSServers     string `json:"dnsServers"`
+	RouteCIDRs     string `json:"routeCidrs"`
+	LinkConfig     string `json:"linkConfig"`
+	MTU            int    `json:"mtu"`
+	RouteMetric    int    `json:"routeMetric"`
+	BlockDNSLeak   bool   `json:"blockDnsLeak"`
+	ExtraArgs      string `json:"extraArgs"`
+	TunnelOnly     bool   `json:"tunnelOnly"`
 }
 
 type Store struct {
@@ -54,11 +58,13 @@ func DefaultProfile(name string) Profile {
 		name = defaultName
 	}
 	return Profile{
-		Name:        name,
-		DNSServers:  defaultDNS,
-		RouteCIDRs:  defaultRoutes,
-		MTU:         defaultMTU,
-		RouteMetric: defaultRouteMetric,
+		Name:           name,
+		UseUDP:         true,
+		UDPAutoDefault: true,
+		DNSServers:     defaultDNS,
+		RouteCIDRs:     defaultRoutes,
+		MTU:            defaultMTU,
+		RouteMetric:    defaultRouteMetric,
 	}
 }
 
@@ -82,8 +88,21 @@ func Load() (Store, error) {
 	if err := json.Unmarshal(data, &store); err != nil {
 		return DefaultStore(), err
 	}
+	migrateUDPDDefault(&store)
 	normalize(&store)
 	return store, nil
+}
+
+// migrateUDPDDefault 一次性把旧版本配置迁到"UDP 默认开启"：无标记的配置
+// 置 UseUDP=true 并打标记。标记一旦存在，用户显式关闭的选择不再被覆盖。
+// 迁移只改内存中的返回值，落盘由下一次 Save 自然完成。
+func migrateUDPDDefault(store *Store) {
+	for i := range store.Profiles {
+		if !store.Profiles[i].UDPAutoDefault {
+			store.Profiles[i].UseUDP = true
+			store.Profiles[i].UDPAutoDefault = true
+		}
+	}
 }
 
 func Save(store Store) error {
