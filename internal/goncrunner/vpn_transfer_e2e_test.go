@@ -61,13 +61,14 @@ func TestVpnTransferE2E(t *testing.T) {
 
 	client := New()
 	clientEvents := make(chan Event, 256)
+	// 客户端不传 SharePaths（真实 GUI 的默认状态）：连接时零共享也必须
+	// 通告出共享端点，文件稍后经 SetPaths 补加。
 	err = client.Start(ctx, Request{
 		Mode:        ModeVPNClient,
 		Password:    password,
 		UseUDP:      true,
 		TunnelOnly:  true,
 		VPNTransfer: true,
-		SharePaths:  []string{clientDir},
 	}, chanSink(clientEvents, t, "client"), func(P2PStatusReport) {})
 	if err != nil {
 		t.Fatalf("client start: %v", err)
@@ -130,6 +131,12 @@ func TestVpnTransferE2E(t *testing.T) {
 		}
 		return false
 	})
+
+	// Client adds files only AFTER connecting (SetPaths must update the live
+	// listing the server will browse).
+	if err := client.VpnTransferSetPaths([]string{clientDir}); err != nil {
+		t.Fatalf("client SetPaths: %v", err)
+	}
 
 	// Client browses the server's files (via ACK share endpoint).
 	browseAndDownload(t, ctx, "client->server", client, clientEvents, downloadDir, "hello-server.txt", "from server "+password)

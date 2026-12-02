@@ -84,21 +84,19 @@ type vpnTransfer struct {
 }
 
 func newVpnTransfer(parent context.Context, req Request, sink Sink) *vpnTransfer {
+	// 空路径是常态（用户连接时还没选文件）：先起空共享，稍后经 SetPaths
+	// 更新列表；坏路径同理降级为空共享，不阻断 VPN 启动。
+	source, err := newDynamicFileSource(req.SharePaths)
+	if err != nil {
+		source, _ = newDynamicFileSource(nil)
+	}
 	return &vpnTransfer{
 		parent:     parent,
 		key:        transferKey(req.Password),
-		source:     newDynamicFileSourceOrNil(req.SharePaths),
+		source:     source,
 		shareReady: make(chan string, 1),
 		sink:       sink,
 	}
-}
-
-func newDynamicFileSourceOrNil(paths []string) *dynamicFileSource {
-	source, err := newDynamicFileSource(paths)
-	if err != nil {
-		return nil
-	}
-	return source
 }
 
 // freeTCPPort reserves an ephemeral TCP port and releases it for the engine
@@ -119,7 +117,7 @@ func freeTCPPort() (int, error) {
 // to the peer ("lanIP:port"). It is tolerant of failures: a nil announce
 // means file transfer is unavailable but the VPN still runs.
 func (t *vpnTransfer) start() string {
-	if t == nil || t.source == nil {
+	if t == nil {
 		return ""
 	}
 	// The engine's direct-session validation requires an explicit port, so

@@ -679,7 +679,10 @@ func (a *App) StartTransfer(req TransferRequest) error {
 		BypassOverrideConfirmed: confirmed,
 		EnableIPv6:              req.EnableIPv6,
 		TunnelOnly:              req.TunnelOnly,
-		ExtraArgs:               req.ExtraArgs,
+		// VPN 双向文件互传：两端都要起共享服务与通告（路径可为空，稍后在
+		// UI 里添加）；非 VPN 模式不启用。
+		VPNTransfer: mode == goncrunner.ModeVPNServer || mode == goncrunner.ModeVPNClient,
+		ExtraArgs:   req.ExtraArgs,
 	}, func(event goncrunner.Event) {
 		event.Mode = string(mode)
 		event.ClientRunID = req.ClientRunID
