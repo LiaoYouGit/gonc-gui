@@ -11,12 +11,13 @@ import {
   VpnTransferSummary,
   VpnTransferBrowse,
   VpnTransferStopBrowse,
-  type LinkClientInfo,
 } from '../wailsjs/go/main/App';
 import { EventsOn } from '../wailsjs/runtime';
+import { apps } from '../wailsjs/go/models';
 
 type PanelLang = 'zh' | 'en';
 type PanelMode = 'vpnServer' | 'vpnClient';
+type LinkClientInfo = apps.LinkClientInfo;
 
 const strings = {
   zh: {

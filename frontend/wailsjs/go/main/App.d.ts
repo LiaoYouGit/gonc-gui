@@ -7,6 +7,7 @@ import {sharecontent} from '../models';
 import {vpnprofile} from '../models';
 import {nearbyapp} from '../models';
 import {receivecompare} from '../models';
+import {apps} from '../models';
 
 export function CancelReceivedComparison(arg1:string,arg2:boolean):Promise<void>;
 
@@ -120,20 +121,7 @@ export function StopTransfer(arg1:string):Promise<void>;
 
 export function UpdateSharePaths(arg1:Array<string>):Promise<void>;
 
-export interface LinkClientInfo {
-    ownerId: string;
-    endpoint: string;
-    networks?: string[];
-    app?: string;
-    hostname?: string;
-    os?: string;
-    share?: string;
-    connectedAt: string;
-    inBytes: number;
-    outBytes: number;
-}
-
-export function VpnServerClients(arg1:string):Promise<Array<LinkClientInfo>>;
+export function VpnServerClients(arg1:string):Promise<Array<apps.LinkClientInfo>>;
 
 export function VpnServerShareInfo(arg1:string):Promise<Record<string, string>>;
 
