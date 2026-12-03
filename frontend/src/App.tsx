@@ -220,6 +220,8 @@ type VPNProfile = {
   blockDnsLeak: boolean;
   extraArgs: string;
   tunnelOnly: boolean;
+  reverseAccess?: boolean;
+  allowReverse?: boolean;
 };
 
 type VPNProfileStore = {
@@ -486,6 +488,10 @@ const text = {
     dnsLeakProtection: '防 DNS 泄漏',
     p2pWithLan: '同时启用局域网发现',
     p2pWithLanHint: '同时通过公网 P2P 和局域网发现对端。',
+    reverseAccess: '访问客户端网络',
+    reverseAccessHint: '服务端本机可访问已授权客户端声明的自身网段（客户端需开启"允许服务端访问我的网络"）。首次使用需要管理员授权；ICMP ping 由网关合成应答。',
+    allowReverse: '允许服务端访问我的网络',
+    allowReverseHint: '授权后，服务端本机可以访问本机声明的自身网段；未授权时服务端无法反向进入你的网络。',
     dnsLeakProtectionHint: 'Windows 阻止系统 DNS 服务通过本地网络查询。Linux 通过 VPN 转发普通 DNS 查询（UDP/TCP 53），并阻止这些查询绕过 VPN。',
     remoteFiles: '对方分享的文件',
     selectAll: '全选',
@@ -835,6 +841,10 @@ const text = {
     dnsLeakProtection: 'DNS leak protection',
     p2pWithLan: 'Enable LAN discovery alongside P2P',
     p2pWithLanHint: 'Discover peers through both public P2P and the local network.',
+    reverseAccess: 'Reach client networks',
+    reverseAccessHint: 'Lets this server host reach the self-announced networks of clients that consent (clients must enable "Allow server access"). Requires administrator authorization; ICMP pings are answered by the gateway.',
+    allowReverse: 'Allow server access',
+    allowReverseHint: 'Consent to let the server host reach this machine\'s self-announced networks; without consent the server cannot reach back into your network.',
     dnsLeakProtectionHint: 'Windows blocks the system DNS service from querying over the local network. Linux forwards DNS (UDP/TCP 53) through the VPN and blocks direct DNS traffic on physical interfaces.',
     remoteFiles: 'Peer Shared Files',
     selectAll: 'Select All',
@@ -1168,11 +1178,13 @@ function App() {
   const [useUDP, setUseUDP] = useState(false);
   const [vpnServerUseUDP, setVpnServerUseUDP] = useState(true);
   const [vpnServerP2PWithLAN, setVpnServerP2PWithLAN] = useState(false);
+  const [vpnServerReverseAccess, setVpnServerReverseAccess] = useState(false);
   const [vpnServerUpstream, setVpnServerUpstream] = useState('');
   const [vpnServerDNSForward, setVpnServerDNSForward] = useState('');
   const [vpnServerExtraArgs, setVpnServerExtraArgs] = useState('');
   const [vpnClientUseUDP, setVpnClientUseUDP] = useState(true);
   const [vpnClientP2PWithLAN, setVpnClientP2PWithLAN] = useState(false);
+  const [vpnClientAllowReverse, setVpnClientAllowReverse] = useState(false);
   const [vpnClientTunnelOnly, setVpnClientTunnelOnly] = useState(false);
   const [vpnClientDisconnectProtection, setVpnClientDisconnectProtection] = useState(false);
   const [vpnClientReconnectDNS, setVpnClientReconnectDNS] = useState('');
@@ -2500,6 +2512,8 @@ function App() {
         blockDnsLeak: dnsProtectionActive,
         enableIpv6: hasIPv6Routes(vpnClientRouteCIDRs),
         tunnelOnly: vpnClientTunnelOnly,
+        reverseAccess: mode === 'vpnServer' && vpnServerReverseAccess,
+        allowReverse: mode === 'vpnClient' && vpnClientAllowReverse,
         disconnectProtection: mode === 'vpnClient' && !vpnClientTunnelOnly && vpnClientDisconnectProtection,
         reconnectDns: vpnClientReconnectDNS,
         extraArgs: mode === 'vpnClient' ? vpnClientExtraArgs : vpnServerExtraArgs,
@@ -2663,6 +2677,7 @@ function App() {
     setVpnClientMTU(String(normalizeVpnMTU(profile.mtu)));
     setVpnClientRouteMetric(String(normalizeRouteMetric(profile.routeMetric)));
     setVpnClientBlockDNSLeak(Boolean(profile.blockDnsLeak));
+    setVpnClientAllowReverse(Boolean(profile.allowReverse));
     setVpnClientExtraArgs(profile.extraArgs || '');
   }
 
@@ -2731,6 +2746,9 @@ function App() {
         break;
       case 'blockDnsLeak':
         setVpnClientBlockDNSLeak(Boolean(value));
+        break;
+      case 'allowReverse':
+        setVpnClientAllowReverse(Boolean(value));
         break;
       case 'extraArgs':
         setVpnClientExtraArgs(String(value));
@@ -3917,6 +3935,7 @@ function App() {
             <Toggle label={t.useUDP} hint={t.udpHint} checked={vpnClientUseUDP} disabled={vpnClientRunning} onChange={(checked) => setVpnProfileField('useUdp', checked)} />
             <p className="vpn-udp-diagnosis">{localIPv6Hint(t, localHasGlobalIPv6)}</p>
             <Toggle label={t.p2pWithLan} hint={t.p2pWithLanHint} checked={vpnClientP2PWithLAN} disabled={vpnClientRunning} onChange={(checked) => setVpnProfileField('p2pWithLan', checked)} />
+            <Toggle label={t.allowReverse} hint={t.allowReverseHint} checked={vpnClientAllowReverse} disabled={vpnClientRunning} onChange={(checked) => setVpnProfileField('allowReverse', checked)} />
           </SettingsSection>
           <SettingsSection title={t.sectionRouting} summary={vpnClientTunnelOnly ? t.tunnelOnly : `${t.systemVpn}${hasIPv6Routes(vpnClientRouteCIDRs) ? ' · IPv6' : ''}`}>
             <Toggle label={t.tunnelOnly} hint={t.tunnelOnlyHint} checked={vpnClientTunnelOnly} disabled={vpnClientRunning} onChange={(checked) => setVpnProfileField('tunnelOnly', checked)} />
@@ -4053,6 +4072,7 @@ function App() {
             <Toggle label={t.useUDP} hint={t.udpHint} checked={vpnServerUseUDP} disabled={vpnServerConfigLocked} onChange={setVpnServerUseUDP} />
             <p className="vpn-udp-diagnosis">{localIPv6Hint(t, localHasGlobalIPv6)}</p>
             <Toggle label={t.p2pWithLan} hint={t.p2pWithLanHint} checked={vpnServerP2PWithLAN} disabled={vpnServerConfigLocked} onChange={setVpnServerP2PWithLAN} />
+            <Toggle label={t.reverseAccess} hint={t.reverseAccessHint} checked={vpnServerReverseAccess} disabled={vpnServerConfigLocked} onChange={setVpnServerReverseAccess} />
           </div>
           <div className="field">
             <label htmlFor="vpn-upstream">{t.upstreamProxy}</label>
@@ -4513,6 +4533,8 @@ function defaultVpnProfile(name: string): VPNProfile {
     reconnectDns: '',
     extraArgs: '',
     tunnelOnly: false,
+    reverseAccess: false,
+    allowReverse: false,
   };
 }
 
@@ -4538,6 +4560,8 @@ function normalizeVpnProfile(profile: Partial<VPNProfile>, t: typeof text.zh): V
     reconnectDns: String(profile.reconnectDns || '').trim(),
     extraArgs: String(profile.extraArgs || '').trim(),
     tunnelOnly: Boolean(profile.tunnelOnly),
+    reverseAccess: Boolean(profile.reverseAccess),
+    allowReverse: Boolean(profile.allowReverse),
   };
 }
 

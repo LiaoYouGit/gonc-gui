@@ -12,6 +12,7 @@ export namespace apps {
 	    connectedAt: any;
 	    inBytes: number;
 	    outBytes: number;
+	    allowReverse?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new LinkClientInfo(source);
@@ -29,6 +30,7 @@ export namespace apps {
 	        this.connectedAt = this.convertValues(source["connectedAt"], null);
 	        this.inBytes = source["inBytes"];
 	        this.outBytes = source["outBytes"];
+	        this.allowReverse = source["allowReverse"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -250,6 +252,8 @@ export namespace main {
 	    blockDnsLeak: boolean;
 	    enableIpv6: boolean;
 	    tunnelOnly: boolean;
+	    reverseAccess: boolean;
+	    allowReverse: boolean;
 	    extraArgs: string;
 	
 	    static createFrom(source: any = {}) {
@@ -278,6 +282,8 @@ export namespace main {
 	        this.blockDnsLeak = source["blockDnsLeak"];
 	        this.enableIpv6 = source["enableIpv6"];
 	        this.tunnelOnly = source["tunnelOnly"];
+	        this.reverseAccess = source["reverseAccess"];
+	        this.allowReverse = source["allowReverse"];
 	        this.extraArgs = source["extraArgs"];
 	    }
 	}
@@ -757,6 +763,8 @@ export namespace vpnprofile {
 	    blockDnsLeak: boolean;
 	    extraArgs: string;
 	    tunnelOnly: boolean;
+	    reverseAccess?: boolean;
+	    allowReverse?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Profile(source);
@@ -780,6 +788,8 @@ export namespace vpnprofile {
 	        this.blockDnsLeak = source["blockDnsLeak"];
 	        this.extraArgs = source["extraArgs"];
 	        this.tunnelOnly = source["tunnelOnly"];
+	        this.reverseAccess = source["reverseAccess"];
+	        this.allowReverse = source["allowReverse"];
 	    }
 	}
 	export class Store {

@@ -55,7 +55,13 @@ type Request struct {
 	EnableIPv6              bool // Legacy input, ignored. IPv6 capture is derived from RouteCIDRs.
 	TunnelOnly              bool
 	VPNTransfer             bool // enable mutual file transfer over the VPN session
-	ExtraArgs               string
+	// VPNReverseAccess（服务端）开启反向访问：服务端本机可触达已授权客户端
+	// 的自身网络（helper 里独立 "GoncR" TUN + 引擎反向 hub）。
+	VPNReverseAccess bool
+	// VPNAllowReverse（客户端）授权服务端访问本端自身网络：随 R-Config 通告
+	// allow_reverse=1，并让本端服务入站流。
+	VPNAllowReverse bool
+	ExtraArgs       string
 }
 
 type Event struct {
@@ -197,6 +203,7 @@ func (r *Runner) Start(parent context.Context, req Request, sink Sink, reportSin
 		}
 		session, err = goncembed.StartP2PLinkAgentWithOptions(req.Password, req.UseUDP, req.Upstream, req.DNSForward, vpnExtraArgs(req), goncembed.LinkAgentOptions{
 			Hub:           req.VPNTransfer,
+			ReverseHub:    req.VPNReverseAccess,
 			ShareAnnounce: announce,
 			App:           appIdentity(),
 			Hostname:      localHostname(),
@@ -253,6 +260,11 @@ func (r *Runner) Start(parent context.Context, req Request, sink Sink, reportSin
 			done = protection.released
 		}
 		go cb.vpnDetails.publishUntil(done)
+	}
+	if req.Mode == ModeVPNServer && req.VPNReverseAccess {
+		if linkSession, ok := session.(*goncembed.Session); ok {
+			go runReverseAccessManager(parent, linkSession, sink)
+		}
 	}
 
 	emit(sink, "status", "info", "gonc embedded session started")
@@ -537,7 +549,12 @@ func startVPNClient(parent context.Context, req Request, cb *callback, sink Sink
 		return nil, err
 	}
 	// VPN 文件传输：announce 在隧道启动前就绪（share server 先起）。
-	hello := goncembed.TunnelHelloOptions{App: appIdentity(), Hostname: localHostname(), OS: runtime.GOOS}
+	hello := goncembed.TunnelHelloOptions{
+		App:          appIdentity(),
+		Hostname:     localHostname(),
+		OS:           runtime.GOOS,
+		AllowReverse: req.VPNAllowReverse,
+	}
 	if req.VPNTransfer {
 		hello.Share = transfer.start()
 	}

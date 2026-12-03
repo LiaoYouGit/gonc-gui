@@ -106,6 +106,26 @@ func (c *Client) Stop() error {
 	return err
 }
 
+// ReverseStart brings up the reverse-access TUN in the elevated helper.
+// hubAddr is the engine's loopback reverse-hub endpoint; routes are the
+// consenting client networks to capture.
+func (c *Client) ReverseStart(hubAddr string, routes []string) error {
+	_, err := c.call(request{Op: OpReverseStart, ReverseHubAddr: hubAddr, ReverseRoutes: routes, Trace: true})
+	return err
+}
+
+// ReverseRoutes replaces the routed client networks of a running reverse TUN.
+func (c *Client) ReverseRoutes(routes []string) error {
+	_, err := c.call(request{Op: OpReverseRoutes, ReverseRoutes: routes})
+	return err
+}
+
+// ReverseStop tears the reverse TUN down. Idempotent.
+func (c *Client) ReverseStop() error {
+	_, err := c.call(request{Op: OpReverseStop})
+	return err
+}
+
 func (c *Client) PrepareBypass(dns, local string, _ bool) (string, error) {
 	resp, err := c.call(request{Op: OpPrepare, Address: dns, Local: local})
 	return resp.Local, err

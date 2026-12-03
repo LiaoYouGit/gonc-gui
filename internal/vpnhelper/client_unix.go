@@ -209,6 +209,16 @@ func (c *Client) Close() error {
 	return c.Stop()
 }
 
+// Reverse-access operations are Windows-only; these stubs keep the shared
+// goncrunner reverse manager compiling on linux/darwin.
+func (c *Client) ReverseStart(hubAddr string, routes []string) error {
+	return fmt.Errorf("reverse access is only supported on Windows")
+}
+func (c *Client) ReverseRoutes(routes []string) error {
+	return fmt.Errorf("reverse access is only supported on Windows")
+}
+func (c *Client) ReverseStop() error { return nil }
+
 func (c *Client) call(req request) (response, error) {
 	return c.callWithTrace(req, nil)
 }

@@ -206,6 +206,46 @@ func Run(connectAddr, token string) (result error) {
 			}
 			resources.active = session
 			_ = enc.Encode(response{OK: true, DNSServers: session.DNSServers()})
+		case OpReverseStart:
+			if resources.reverse != nil {
+				if err := resources.reverse.Stop(); err != nil {
+					_ = enc.Encode(response{OK: false, Error: "previous reverse session cleanup failed: " + err.Error()})
+					continue
+				}
+				resources.reverse = nil
+			}
+			var trace func(string)
+			if req.Trace {
+				trace = func(message string) {
+					_ = enc.Encode(response{Progress: true, Logs: []string{message}})
+				}
+			}
+			reverse, err := winvpn.StartReverse(req.ReverseHubAddr, req.ReverseRoutes, trace)
+			if err != nil {
+				_ = enc.Encode(response{OK: false, Error: err.Error()})
+				continue
+			}
+			resources.reverse = reverse
+			_ = enc.Encode(response{OK: true})
+		case OpReverseRoutes:
+			if resources.reverse == nil {
+				_ = enc.Encode(response{OK: false, Error: "reverse VPN session is not running"})
+				continue
+			}
+			if err := resources.reverse.UpdateRoutes(req.ReverseRoutes); err != nil {
+				_ = enc.Encode(response{OK: false, Error: err.Error()})
+				continue
+			}
+			_ = enc.Encode(response{OK: true})
+		case OpReverseStop:
+			if resources.reverse != nil {
+				if err := resources.reverse.Stop(); err != nil {
+					_ = enc.Encode(response{OK: false, Error: err.Error()})
+					continue
+				}
+				resources.reverse = nil
+			}
+			_ = enc.Encode(response{OK: true})
 		case OpStop, OpExit:
 			if err := resources.cleanup(); err != nil {
 				_ = enc.Encode(response{Error: err.Error()})

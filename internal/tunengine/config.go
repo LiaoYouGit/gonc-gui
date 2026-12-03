@@ -31,17 +31,22 @@ type DeferredTCPConfig struct {
 }
 
 type Config struct {
-	Device      string
-	Proxy       string
-	MTU         int
-	LogLevel    string
+	Device string
+	// Proxy is a SOCKS5 endpoint used as the outbound. Required unless
+	// Outbound is set.
+	Proxy    string
+	MTU      int
+	LogLevel string
+	// Outbound, when set, replaces the SOCKS5 dialer entirely (e.g. the VPN
+	// server's reverse hub request-line protocol). Proxy is then ignored.
+	Outbound    flowrelay.Outbound
 	DeferredTCP *DeferredTCPConfig
 	RejectIPv6  bool
 }
 
 func (c Config) normalized() (Config, error) {
-	if strings.TrimSpace(c.Proxy) == "" {
-		return c, errors.New("tunengine: proxy is required")
+	if strings.TrimSpace(c.Proxy) == "" && c.Outbound == nil {
+		return c, errors.New("tunengine: proxy or outbound is required")
 	}
 	if c.MTU < 0 || c.MTU > 65535 {
 		return c, errors.New("tunengine: MTU must be between 0 and 65535")
@@ -105,6 +110,10 @@ func (c Config) forwardingConfig() (flowrelay.Config, time.Duration, error) {
 		}
 	}
 	var err error
+	if c.Outbound != nil {
+		cfg.Outbound = c.Outbound
+		return cfg, budget, nil
+	}
 	cfg.Outbound, err = socks5.NewWithTimeouts(c.Proxy, 0, budget)
 	return cfg, budget, err
 }

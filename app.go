@@ -84,7 +84,10 @@ type TransferRequest struct {
 	BlockDNSLeak         bool     `json:"blockDnsLeak"`
 	EnableIPv6           bool     `json:"enableIpv6"`
 	TunnelOnly           bool     `json:"tunnelOnly"`
-	ExtraArgs            string   `json:"extraArgs"`
+	// 服务端反向访问（访问客户端网络）与客户端授权（允许服务端访问我的网络）。
+	ReverseAccess bool `json:"reverseAccess"`
+	AllowReverse  bool `json:"allowReverse"`
+	ExtraArgs     string `json:"extraArgs"`
 }
 
 type ClientP2PStatusReport struct {
@@ -214,6 +217,7 @@ func (a *App) autostartVPNClient() {
 		ReconnectDNS:         p.ReconnectDNS,
 		EnableIPv6:           p.RouteIPv6,
 		TunnelOnly:           p.TunnelOnly,
+		AllowReverse:         p.AllowReverse,
 		ExtraArgs:            p.ExtraArgs,
 	})
 	if err != nil {
@@ -733,6 +737,8 @@ func (a *App) StartTransfer(req TransferRequest) error {
 		BypassOverrideConfirmed: confirmed,
 		EnableIPv6:              req.EnableIPv6,
 		TunnelOnly:              req.TunnelOnly,
+		VPNReverseAccess:        req.ReverseAccess,
+		VPNAllowReverse:         req.AllowReverse,
 		// VPN 双向文件互传：两端都要起共享服务与通告（路径可为空，稍后在
 		// UI 里添加）；非 VPN 模式不启用。
 		VPNTransfer: mode == goncrunner.ModeVPNServer || mode == goncrunner.ModeVPNClient,

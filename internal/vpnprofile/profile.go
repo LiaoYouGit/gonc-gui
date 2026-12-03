@@ -37,6 +37,12 @@ type Profile struct {
 	BlockDNSLeak   bool   `json:"blockDnsLeak"`
 	ExtraArgs      string `json:"extraArgs"`
 	TunnelOnly     bool   `json:"tunnelOnly"`
+	// ReverseAccess（服务端角色）开启"访问客户端网络"：服务端本机可触达
+	// 已授权客户端的自身网络。
+	ReverseAccess bool `json:"reverseAccess,omitempty"`
+	// AllowReverse（客户端角色）开启"允许服务端访问我的网络"：随 hello 通告
+	// allow_reverse，服务端按此授权装路由。
+	AllowReverse bool `json:"allowReverse,omitempty"`
 }
 
 type Store struct {

@@ -35,3 +35,12 @@ func (c *Client) UpdateDNS([]string) ([]string, error) {
 func (c *Client) RefreshBypass() (string, bool, error) {
 	return "", false, fmt.Errorf("unsupported platform")
 }
+
+// Reverse-access operations are Windows-only.
+func (c *Client) ReverseStart(hubAddr string, routes []string) error {
+	return fmt.Errorf("reverse access is only supported on Windows")
+}
+func (c *Client) ReverseRoutes(routes []string) error {
+	return fmt.Errorf("reverse access is only supported on Windows")
+}
+func (c *Client) ReverseStop() error { return nil }

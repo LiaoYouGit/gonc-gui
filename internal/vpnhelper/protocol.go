@@ -18,6 +18,13 @@ const (
 	OpResume  = "resumeProtectedRoutes"
 	OpStop    = "stop"
 	OpExit    = "exit"
+
+	// Reverse-access session (server side): a separate "GoncR" TUN in the
+	// helper that routes consenting client networks through the engine's
+	// loopback reverse hub. Independent of the main VPN session resources.
+	OpReverseStart  = "reverseStart"
+	OpReverseRoutes = "reverseRoutes"
+	OpReverseStop   = "reverseStop"
 )
 
 type request struct {
@@ -27,6 +34,10 @@ type request struct {
 	Token   string           `json:"token,omitempty"`
 	Trace   bool             `json:"trace,omitempty"`
 	Config  vpnconfig.Config `json:"config,omitempty"`
+	// Reverse-access fields: the engine's loopback reverse hub endpoint and
+	// the client networks (CIDRs or bare IPv4) to route into the tunnel.
+	ReverseHubAddr string   `json:"reverseHubAddr,omitempty"`
+	ReverseRoutes  []string `json:"reverseRoutes,omitempty"`
 }
 
 type response struct {
