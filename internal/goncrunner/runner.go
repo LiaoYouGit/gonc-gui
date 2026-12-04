@@ -159,6 +159,16 @@ func (r *Runner) Start(parent context.Context, req Request, sink Sink, reportSin
 		return err
 	}
 
+	// 系统集成默认开启：VPN 双端的 UDP 传输、局域网发现与反向访问授权不再
+	// 是用户开关——入口统一强制开启，前端/历史配置档传来的值一律忽略。
+	// 文件传输模式（send/receive）不受影响，仍由界面开关控制 UDP。
+	switch req.Mode {
+	case ModeVPNServer:
+		req.UseUDP, req.P2PWithLAN, req.VPNReverseAccess = true, true, true
+	case ModeVPNClient:
+		req.UseUDP, req.P2PWithLAN, req.VPNAllowReverse = true, true, true
+	}
+
 	r.mu.Lock()
 	if r.session != nil || r.helper != nil {
 		r.mu.Unlock()
